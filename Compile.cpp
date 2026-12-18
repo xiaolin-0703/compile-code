@@ -9,9 +9,11 @@
 #include "front-end/Lexer.hpp"
 #include "front-end/Parser.hpp"
 #include "middle-end/generation/IRGenerator.hpp"
+#include "middle-end/optimize/Optimizer.hpp"
 #include "middle-end/output/IRPrinter.hpp"
 #include "middle-end/output/IRVerifier.hpp"
 #include "back-end/lowering/MipsLowering.hpp"
+#include "back-end/regalloc/RegisterAllocator.hpp"
 #include "back-end/output/MipsPrinter.hpp"
 
 int main(int argc, char*[]) {
@@ -103,7 +105,11 @@ int main(int argc, char*[]) {
         ir::IRGenerator generator(context, vistor.getSemanticModel());
         ir::Module& module = generator.generate(ast);
         ir::IRVerifier().verify(module);
+        // 优化：先在中端改写同一份 IR，再进行 MIPS 指令选择与全函数寄存器分配。
+        ir::optimize(module);
+        ir::IRVerifier().verify(module);
         mips::Program program = mips::MipsLowering(module).lower();
+        for (auto& function : program.functions) mips::regalloc::allocate(function);
 
         std::ostringstream irText;
         ir::IRPrinter().print(module, irText);

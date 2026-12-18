@@ -1,6 +1,8 @@
-# LLVM IR 与 MIPS 代码生成
+# LLVM IR 与 MIPS 代码生成及优化
 
 编译器使用 C++17，从工作目录读取 `testfile.txt`，生成提交用的 `mips.txt` 和调试用的 `llvm_ir.txt`。源程序有前端错误时，编译器写入 `error.txt`，清空两个代码文件。运行时输入由 MARS 执行汇编时读取。
+
+直接运行 `Compiler` 即可生成优化后的 LLVM IR 和 MIPS。各项优化的设计和源码入口见[第 6 节](#6-优化流程与实现思路)。
 
 IR 实现全部放在对应的 .hpp 中。类内成员定义隐式 inline；需要在类外定义的函数显式 inline。Value 与 Use 的完整定义集中在 Value.hpp，Use.hpp 保留独立的包含入口，以避免循环包含。
 
@@ -20,7 +22,7 @@ Module → Function → BasicBlock → Instruction
 LLVM IR 文本
 ```
 
-以源代码 `int a = 3; return a + 2;` 为例：
+源代码 `int a = 3; return a + 2;` 在优化前生成以下 IR。
 
 ```llvm
 %a.addr = alloca i32
@@ -141,16 +143,16 @@ ConstantInt 保存整数位模式：getBits 取得无符号位模式，getSigned
 
 测试位于 `test-case/ir/ir-core-tests.cpp`，覆盖类型/常量复用、重复使用、整体替换、操作数扩容和删除、跨 Context 误用、循环引用的批量断开。
 
-当前结构测试还有完整 IR 构造、替换/删除指令、phi 类型和 SSA 支配关系验证。test-case/codegen/run-codegen-tests.py 执行 12 个源程序，检查 LLVM 合法性、课程运行库链接和实际输出。
+结构测试还覆盖完整 IR 构造、替换和删除指令、phi 类型、SSA 支配关系和标量优化。`test-case/codegen/run-codegen-tests.py` 检查 LLVM 合法性、课程运行库链接和实际输出。
 
 ## 5. 从 LLVM IR 到 MIPS
 
 `MipsLowering` 遍历校验后的 `ir::Module`，为算术、访存、跳转和调用选择 MIPS 指令。中间结果由虚拟寄存器表示，局部对象和调用参数先保留为抽象栈位置。LLVM 文本由独立的 `IRPrinter` 从同一个模块生成。
 
 - **数据和数组。** 全局变量与字符串进入 `.data`。函数的 `alloca` 对象放进当前栈帧。`getelementptr` 按元素大小缩放下标，`char` 使用 `lbu/sb`，`int` 使用 `lw/sw`。
-- **控制流。** 基本块对应汇编标签。`phi` 在进入目标块的边上复制，先暂存所有来源，再写入目标，避免回边上的复制互相覆盖。
+- **控制流。** 基本块对应汇编标签。`phi` 在进入目标块的边上执行并行复制，按需备份可能被覆盖的来源，确保循环回边上的交换正确。
 - **函数调用。** 前四个实参使用 `$a0–$a3`，其余放入调用者的栈帧，返回值用 `$v0`。调用其他函数的普通函数保存 `$ra`，因此递归每一层都有独立的局部对象和返回地址。课程 I/O 函数映射到 MARS 系统调用。
-- **栈布局。** 每个虚拟寄存器使用独立的栈槽。`MipsPrinter` 在输出指令时加载所需的中间值，并将结果写回对应栈槽。它也负责计算局部对象和栈上传递参数的偏移，并展开超出 16 位立即数范围的地址。
+- **栈布局。** 寄存器分配器把中间值优先分配到物理寄存器，把溢出值放入栈槽。由 `MipsPrinter` 计算局部对象、溢出值和栈上传参的偏移，并展开超出 16 位立即数范围的地址。
 
 在 `code` 目录下用 PowerShell 编译和运行。
 
@@ -164,4 +166,78 @@ MIPS 回归测试在独立的临时目录中生成并执行汇编，将程序的
 
 ```powershell
 python test-case/mips/run-mips-tests.py --compiler .\Compiler.exe --mars ../mars-2026-BUAA.jar
+```
+
+## 6. 优化流程与实现思路
+
+IR 生成后先做结构和支配关系校验。随后运行控制流清理、局部变量提升、标量优化、循环不变量外提和条件代码下沉，循环到 IR 稳定，再校验一次。提升局部变量会暴露常量条件，清理分支又可能简化 `phi` 并暴露更多常量。标量优化和代码移动共用本轮 CFG 与支配树。校验后的模块同时用于打印 LLVM IR 和生成 MIPS。MIPS 指令选择之后单独运行全函数寄存器分配。源码中的 `// 优化` 注释标出了关键变换。[编译入口](Compile.cpp) · [IR 优化流程](middle-end/optimize/Optimizer.hpp)
+
+| 优化 | 实现思路 | 源码 |
+| --- | --- | --- |
+| 常量折叠和代数化简 | 按 IR 整数位宽计算常量运算和比较，再用已有值替换 `x + 0`、`x * 1` 等结果。保留除零和有符号最小值除以 `-1` 的运算。 | [ScalarOptimizer.hpp](middle-end/optimize/ScalarOptimizer.hpp) |
+| 全局值编号（GVN）与访存复用 | 用操作码、类型、谓词和 SSA 操作数识别重复计算。纯表达式沿支配树复用，可跨多个前驱的汇合块。内存记录沿唯一前驱边传递，写内存或函数调用使旧记录失效，可随后转发刚写入同一地址的值。 | [ScalarOptimizer.hpp](middle-end/optimize/ScalarOptimizer.hpp) · [LLVM 优化说明](https://llvm.org/docs/Passes.html#gvn-global-value-numbering) |
+| 循环不变量外提（LICM） | 用支配回边识别自然循环。将操作数在循环中恒定的无副作用计算，以及可证明在界内且循环写入不影响的固定全局读取，移到循环前置块。检查零次循环安全性和多条回边。 | [LoopOptimizer.hpp](middle-end/optimize/LoopOptimizer.hpp) · [LLVM 循环术语](https://llvm.org/docs/LoopTerminology.html) |
+| 条件代码下沉（GCM） | 将只在某个分支使用的无副作用计算移动到该分支的入口。移动前验证支配关系，按前驱边处理 `phi` 的输入，并保持操作数在使用者之前。 | [CodeMotion.hpp](middle-end/optimize/CodeMotion.hpp) |
+| 局部变量提升（mem2reg） | 把仅通过直接读写访问的局部标量提升为 SSA 值，去掉栈槽和对应的 `load/store`，在有活跃值的分支汇合处和循环入口合并来源。数组、地址逃逸和可能先读后写的栈槽保留其内存访问。 | [MemoryOptimizer.hpp](middle-end/optimize/MemoryOptimizer.hpp) |
+| 控制流简化和死代码删除 | 折叠常量分支，移除不可达块，按实际前驱修复 `phi`。从调用、写内存、终结指令和可能异常的除法沿使用链追踪依赖，删除无贡献的定义。 | [CFGOptimizer.hpp](middle-end/optimize/CFGOptimizer.hpp) · [ScalarOptimizer.hpp](middle-end/optimize/ScalarOptimizer.hpp) |
+| MIPS 指令选择 | 用立即数指令、移位和掩码实现可等价替换的算术和数组寻址。有符号除以 2 的幂时先对负数加偏置，保留向零取整。顺序执行可替代部分跳转，按需复制 `phi` 和调用结果。 | [MipsLowering.hpp](back-end/lowering/MipsLowering.hpp) |
+| 常数除法与取余 | 32 位有符号整数用预计算乘数、乘积高位和移位求商。8 位无符号字符用定点乘数求商。同块内相同被除数及除数绝对值的除法和取余共用商。 | [MipsLowering.hpp](back-end/lowering/MipsLowering.hpp) · [LLVM 算法参考](https://llvm.org/doxygen/DivisionByConstantInfo_8cpp_source.html) |
+| 常数乘法与条件跳转 | 接近 2 的幂的部分常数乘法用移位加减。仅供分支使用的相等比较和有符号零值比较直接生成跳转。在保守的分支距离范围内，反转条件并省去分派用的 `j`。 | [MipsLowering.hpp](back-end/lowering/MipsLowering.hpp) |
+| 活跃分析和全函数寄存器分配 | 沿机器控制流反向计算活跃集合，按同时存活的值构造冲突图，再以引用次数为优先级贪心着色。跨 `jal` 活跃的值使用被调用者保存寄存器或栈槽。 | [RegisterAllocator.hpp](back-end/regalloc/RegisterAllocator.hpp) |
+
+### 优化效果
+
+下表记录首轮优化结果，以引入优化前的编译器为基线。两版使用相同输入在 MARS 下运行，加权周期按课程模拟器的指令分类和权重计算。
+
+| 回归范围 | 动态指令数（优化前 → 优化后） | MARS 加权周期（优化前 → 优化后） |
+| --- | ---: | ---: |
+| 16 个用例合计 | 365,961 → 72,215 | 654,847.5 → 82,670.5 |
+| `optimization-loop` | 547 → 197 | 977 → 219 |
+| `register-pressure` | 722 → 259 | 1,281.5 → 382 |
+
+16 个用例的输出均匹配预期。合计动态指令数减少 80.3%，加权周期减少 87.4%。其中循环较长的 `local-registers` 占合计计数的大部分。LLVM 验证和 JIT 执行另覆盖 13 个程序，前端输出另有 3 个回归用例。
+
+加入跨块复用后，以首轮优化版本为基线，本地插入排序样例（128 个整数）的加权周期由 103,738 降至 88,194，本地冒泡排序样例（96 个整数）由 119,284 降至 96,725。两版输出均与参考结果一致。排名评测使用其自身的测试程序和输入。
+
+按竞速权重优化 MIPS 后，以已有跨块复用的版本为基线。所有样例均使用相同输入，并与参考输出逐项比较。
+
+| 本地样例 | DIV 次数 | JUMP 次数 | FinalCycle | 降幅 |
+| --- | ---: | ---: | ---: | ---: |
+| 常数除法和取余热循环（4096 次迭代） | 12,288 → 0 | 8,868 → 5,445 | 311,653.5 → 179,543 | 42.4% |
+| 插入排序（128 个整数） | 128 → 0 | 12,297 → 4,398 | 88,194 → 67,679.5 | 23.3% |
+| 冒泡排序（96 个整数） | 96 → 0 | 9,506 → 6,902 | 96,725 → 92,243 | 4.6% |
+| 整数边界回归 `weighted-arithmetic` | 12 → 0 | 25 → 15 | 506.5 → 285.5 | 43.6% |
+
+平台的性能赋分按各测试点的周期阈值分段计算。本地样例的周期降幅可用于定位瓶颈，评测得分取决于平台的测试点与阈值。
+
+加入全局值编号、循环不变量外提和条件代码下沉后，以下数据逐用例对比上一版。两版的标准输出均匹配参考结果。
+
+| 本地用例 | FinalCycle（上一版 → 本版） | 降幅 |
+| --- | ---: | ---: |
+| `global-optimization`（嵌套循环、多条回边与分支汇合） | 277,668.5 → 193,712.5 | 30.2% |
+| `branch-motion`（仅在部分迭代计算乘积） | 24,403 → 17,235 | 29.4% |
+| 冒泡排序（96 个整数） | 92,243 → 87,587 | 5.0% |
+
+### 循环回边与短函数调用
+
+本轮以已经开启 GVN、LICM 和代码下沉的工作区版本为基线。原有 19 个程序在课程 MARS 下共用 293,699.5 → 214,255 个加权周期，减少 27.0%。其中 16 个更快，3 个持平。新增的两个定向用例单列，不计入这组降幅。
+
+| 用例 | 加权周期（优化前 → 优化后） | 降幅 |
+| --- | ---: | ---: |
+| `local-registers` | 80,113.5 → 35,106.5 | 56.2% |
+| `branch-motion` | 17,235 → 7,636.5 | 55.7% |
+| `global-optimization` | 193,712.5 → 169,138 | 12.7% |
+| `register-pressure` | 354 → 292 | 17.5% |
+| `loop-backedge`（新增） | 193,967 → 85,214 | 56.1% |
+| `leaf-calls`（新增） | 32,072.5 → 15,557.5 | 51.5% |
+
+- [MIPS 循环控制](back-end/lowering/MipsLowering.hpp) 保留首次条件检查。循环头只有 `phi`、比较和分支，且能安全绕过循环头时，先在回边执行并行复制，再直接判断是否继续。若 `i < n` 成立，且本次迭代恰好执行 `i + 1`、上界不变，则新值至多为 `n`，动态上界可用 `bne`。固定次数的短直线循环仅在次数整除展开倍数时展开 2 或 4 次。
+- [寄存器分配](back-end/regalloc/RegisterAllocator.hpp) 在着色后检查复制两端，只有能减少复制次数且满足冲突和跨调用限制时才换色。打印器会跳过同一寄存器之间的复制。
+- [指令选择](back-end/lowering/MipsLowering.hpp) 对仅用于判零的有符号二次幂取余，使用能放入 `andi` 的低位掩码。如果还要输出余数，则保留带符号计算。部分常量比较也可直接用 `slti`。
+- [短函数内联](middle-end/optimize/LeafInliner.hpp) 在首轮函数优化后，按原顺序复制最多 8 条非返回指令的单块叶函数，排除栈对象和嵌套调用。实参只求值一次，保留读写顺序。每个调用者的预算为 128 条 IR 指令（含返回），完成后再运行函数内优化。
+
+在 `code` 目录运行以下命令可核对输出并打印每例的加权周期和六类指令计数。使用相同输入分别运行两版编译器即可对比。
+
+```powershell
+python test-case/mips/run-mips-tests.py --compiler .\Compiler.exe --mars ../mars-2026-BUAA.jar --stats
 ```

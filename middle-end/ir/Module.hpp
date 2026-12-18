@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace ir {
 class Function;
@@ -46,6 +47,55 @@ public:
         instructions.insert(instructions.begin(), std::move(instruction));
         return result;
     }
+    // 优化：mem2reg 在汇合块开头插入 phi，使其定义排在普通指令之前。
+    Instruction* prependPhi(std::unique_ptr<Instruction> instruction) {
+        if (instruction->getOpcode() != Opcode::Phi) throw std::logic_error("Expected phi");
+        instruction->setParent(this);
+        auto position = instructions.insert(instructions.begin(), std::move(instruction));
+        return position->get();
+    }
+    Instruction* insertBefore(Instruction* anchor, std::unique_ptr<Instruction> instruction) {
+        if (anchor->getOpcode() == Opcode::Phi || instruction->getOpcode() == Opcode::Phi ||
+            instruction->isTerminator()) throw std::logic_error("Expected ordinary instruction");
+        auto position = std::find_if(instructions.begin(), instructions.end(),
+            [&](const auto& item) { return item.get() == anchor; });
+        if (position == instructions.end()) throw std::logic_error("Instruction not in block");
+        instruction->setParent(this);
+        return instructions.insert(position, std::move(instruction))->get();
+    }
+    // 优化：移动指令对象时保留身份和引用链，由调用者检查支配和依赖关系。
+    void moveBefore(Instruction* instruction, Instruction* anchor) {
+        auto* target = anchor->getParent();
+        if (!target || target == this || target->getParent() != parent ||
+            instruction->isTerminator() || instruction->getOpcode() == Opcode::Phi ||
+            anchor->getOpcode() == Opcode::Phi) {
+            throw std::logic_error("Invalid instruction move");
+        }
+        auto position = std::find_if(instructions.begin(), instructions.end(),
+            [&](const auto& item) { return item.get() == instruction; });
+        auto destination = std::find_if(target->instructions.begin(), target->instructions.end(),
+            [&](const auto& item) { return item.get() == anchor; });
+        if (position == instructions.end() || destination == target->instructions.end()) {
+            throw std::logic_error("Instruction not in block");
+        }
+        target->instructions.insert(destination, std::move(*position));
+        instructions.erase(position);
+        instruction->setParent(target);
+    }
+    // 优化：批量删除只压缩一次指令表。跨块的死亡引用环由调用者先统一断开。
+    void eraseInstructions(const std::unordered_set<Instruction*>& dead) {
+        if (dead.empty()) return;
+        for (const auto& instruction : instructions) {
+            if (dead.count(instruction.get())) instruction->dropAllReferences();
+        }
+        for (const auto& instruction : instructions) {
+            if (dead.count(instruction.get()) && !instruction->useEmpty()) {
+                throw std::logic_error("Instruction is still used");
+            }
+        }
+        instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
+            [&](const auto& instruction) { return dead.count(instruction.get()); }), instructions.end());
+    }
     void erase(Instruction* instruction) {
         if (!instruction->useEmpty()) throw std::logic_error("Instruction is still used");
         auto position = std::find_if(instructions.begin(), instructions.end(),
@@ -80,6 +130,23 @@ public:
         return result;
     }
     BasicBlock* getEntry() const { return blocks.at(0).get(); }
+    // 优化：先断开不可达块之间的回边和数据引用，再一起释放基本块。
+    void eraseBlocks(const std::unordered_set<const BasicBlock*>& dead) {
+        if (dead.empty()) return;
+        if (dead.count(getEntry())) throw std::logic_error("Cannot remove function entry");
+        for (const auto& block : blocks) {
+            if (dead.count(block.get())) block->dropAllReferences();
+        }
+        for (const auto& block : blocks) {
+            if (!dead.count(block.get())) continue;
+            if (!block->useEmpty()) throw std::logic_error("Block is still used");
+            for (const auto& instruction : block->getInstructions()) {
+                if (!instruction->useEmpty()) throw std::logic_error("Dead definition is still used");
+            }
+        }
+        blocks.erase(std::remove_if(blocks.begin(), blocks.end(),
+            [&](const auto& block) { return dead.count(block.get()); }), blocks.end());
+    }
     void dropAllReferences() {
         // 先断开整个函数的引用，才能安全销毁有回边的控制流图。
         for (const auto& block : blocks) block->dropAllReferences();

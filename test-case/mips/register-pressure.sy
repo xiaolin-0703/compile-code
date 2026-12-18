@@ -1,0 +1,24 @@
+int state = 0;
+
+int step(int value) {
+    state = state + value;
+    return state;
+}
+
+int stress(int n) {
+    int a0 = n, a1 = n + 1, a2 = n + 2, a3 = n + 3;
+    int a4 = n + 4, a5 = n + 5, a6 = n + 6, a7 = n + 7;
+    int a8 = n + 8, a9 = n + 9, a10 = n + 10, a11 = n + 11;
+    int a12 = n + 12, a13 = n + 13, a14 = n + 14, a15 = n + 15;
+    int result = step(n + 1);
+    return result + a0 + a1 * 2 + a2 * 3 + a3 * 4 + a4 * 5 + a5 * 6
+           + a6 * 7 + a7 * 8 + a8 * 9 + a9 * 10 + a10 * 11 + a11 * 12
+           + a12 * 13 + a13 * 14 + a14 * 15 + a15 * 16;
+}
+
+int main() {
+    int first = stress(-3);
+    int second = stress(7);
+    printf("%d %d %d\n", first, second, state);
+    return 0;
+}

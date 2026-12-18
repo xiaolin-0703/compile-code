@@ -122,6 +122,12 @@ public:
 class PhiInst : public Instruction {
 public:
     explicit PhiInst(const Type* type) : Instruction(type, Opcode::Phi) {}
+    // 优化：删除 CFG 边时同时移除其来源块和来源值，并更新两者的使用链。
+    void removeIncoming(std::size_t pairIndex) {
+        if (pairIndex >= getOperandCount() / 2) throw std::out_of_range("Phi incoming index");
+        eraseOperand(2 * pairIndex + 1);
+        eraseOperand(2 * pairIndex);
+    }
     void addIncoming(Value* value, BasicBlock* predecessor) {
         if (value->getType() != getType()) throw std::logic_error("Phi type mismatch");
         addOperand(value);

@@ -2,6 +2,9 @@
 #include "middle-end/ir/IRContext.hpp"
 #include "middle-end/ir/User.hpp"
 #include "middle-end/builder/IRBuilder.hpp"
+#include "middle-end/optimize/CodeMotion.hpp"
+#include "middle-end/optimize/LoopOptimizer.hpp"
+#include "middle-end/optimize/ScalarOptimizer.hpp"
 #include "middle-end/output/IRPrinter.hpp"
 #include "middle-end/output/IRVerifier.hpp"
 
@@ -220,6 +223,242 @@ void testPhiAndDominance() {
     expectException<std::logic_error>([&] { ir::IRVerifier().verify(module); }, "Verifier must check dominance");
 }
 
+void testScalarOptimization() {
+    ir::IRContext context;
+    ir::Module module(context);
+    ir::IRBuilder builder(context);
+    using ir::Opcode;
+    auto* i1 = context.getInt1Type();
+    auto* i8 = context.getInt8Type();
+    auto* i32 = context.getInt32Type();
+    auto integer = [&](std::int64_t value) { return context.getInt(i32, value); };
+    auto* sink = module.addFunction("observe", context.getVoidType(), {i8, i32, i1, i32, i32});
+    auto* function = module.addFunction("arithmetic", i32, {i32, i32});
+    auto* entry = function->createBlock();
+    auto* x = function->getArguments()[0].get();
+    auto* y = function->getArguments()[1].get();
+    builder.setBlock(entry);
+    auto* byte = context.getInt(i8, 255);
+    auto* half = builder.createBinary(Opcode::UDiv, byte, context.getInt(i8, 2));
+    auto* sum = builder.createBinary(Opcode::Add, integer(2147483647), integer(1));
+    auto* cmp = builder.createCompare("ult", byte, context.getInt(i8, 1));
+    auto* xy = builder.createBinary(Opcode::Add, x, y);
+    auto* yx = builder.createBinary(Opcode::Add, y, x);
+    auto* call = static_cast<ir::CallInst*>(builder.createCall(sink, {half, sum, cmp, xy, yx}));
+    auto* divZero = builder.createBinary(Opcode::SDiv, x, integer(0));
+    auto* overflow = builder.createBinary(Opcode::SDiv, integer(-2147483648LL), integer(-1));
+    builder.createReturn(builder.createBinary(Opcode::SRem, integer(-7), integer(4)));
+
+    ir::IRVerifier().verify(module);
+    check(ir::optimizeScalars(*function), "Scalar pass should simplify arithmetic");
+    check(call->getOperand(1) == context.getInt(i8, 127) &&
+          call->getOperand(2) == integer(-2147483648LL) &&
+          call->getOperand(3) == context.getInt(i1, 0), "Folding must preserve width and signedness");
+    check(call->getOperand(4) == xy && call->getOperand(5) == xy, "Commutative CSE must share one result");
+    check(entry->getInstructions().size() == 5 && entry->getInstructions()[2].get() == divZero &&
+          entry->getInstructions()[3].get() == overflow, "Potentially exceptional divisions must survive DCE");
+    check(entry->getTerminator()->getOperand(0) == integer(-3), "Signed remainder must follow the dividend");
+    check(!ir::optimizeScalars(*function), "Scalar pass should reach a fixed point on this block");
+
+    // 循环中的 phi 和加法只被彼此引用。DCE 应去掉这条链，并保留控制循环的条件。
+    auto* loopFunction = module.addFunction("loop", i1, {i1});
+    auto* start = loopFunction->createBlock();
+    auto* loop = loopFunction->createBlock();
+    auto* exit = loopFunction->createBlock();
+    auto* condition = loopFunction->getArguments()[0].get();
+    builder.setBlock(start);
+    builder.createBranch(loop);
+    builder.setBlock(loop);
+    auto* phi = builder.createPhi(i32);
+    phi->addIncoming(integer(0), start);
+    phi->addIncoming(builder.createBinary(Opcode::Add, phi, integer(1)), loop);
+    auto* extended = builder.createCast(condition, i32);
+    builder.createBranch(builder.createCompare("ne", extended, integer(0)), loop, exit);
+    builder.setBlock(exit);
+    builder.createReturn(condition);
+    ir::IRVerifier().verify(module);
+    check(ir::optimizeScalars(*loopFunction), "Unused SSA cycle should be removed");
+    check(loop->getInstructions().size() == 1 && loop->getTerminator()->getOperand(0) == condition,
+          "Loop must retain its branch on the original i1");
+    ir::IRVerifier().verify(module);
+}
+
+void testCrossBlockLoadReuse() {
+    ir::IRContext context;
+    ir::Module module(context);
+    ir::IRBuilder builder(context);
+    auto* i32 = context.getInt32Type();
+    auto* pointer = context.getPointerType(i32);
+    auto* function = module.addFunction("loads", i32, {pointer, pointer, context.getInt1Type()});
+    auto* mutate = module.addFunction("mutate", context.getVoidType(), {pointer});
+    auto* entry = function->createBlock();
+    auto* right = function->createBlock();
+    auto* left = function->createBlock();
+    auto* join = function->createBlock();
+    auto* data = function->getArguments()[0].get();
+    auto* alias = function->getArguments()[1].get();
+    auto* one = context.getInt(i32, 1);
+    auto* seven = context.getInt(i32, 7);
+
+    builder.setBlock(entry);
+    auto* address = builder.createGep(data, one);
+    auto* first = builder.createLoad(address);
+    builder.createBranch(function->getArguments()[2].get(), left, right);
+
+    builder.setBlock(left);
+    auto* repeatedAddress = builder.createGep(data, one);
+    auto* repeated = builder.createLoad(repeatedAddress);
+    builder.createStore(seven, alias);
+    auto* afterStore = builder.createLoad(repeatedAddress);
+    auto* part = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, repeated, afterStore));
+    builder.createCall(mutate, {repeatedAddress});
+    auto* afterCall = builder.createLoad(repeatedAddress);
+    auto* sum = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, part, afterCall));
+    builder.createBranch(join);
+
+    builder.setBlock(right);
+    builder.createStore(seven, address);
+    auto* forwarded = builder.createLoad(address);
+    builder.createBranch(join);
+
+    builder.setBlock(join);
+    auto* phi = builder.createPhi(i32);
+    phi->addIncoming(sum, left);
+    phi->addIncoming(forwarded, right);
+    auto* joinedLoad = builder.createLoad(address);
+    auto* result = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, phi, joinedLoad));
+    builder.createReturn(result);
+    ir::IRVerifier().verify(module);
+
+    check(ir::optimizeScalars(*function), "Dominating GEP and load should be reused");
+    check(part->getOperand(0) == first && left->getInstructions().size() == 7,
+          "Single-predecessor block must reuse the address and load from its predecessor");
+    check(part->getOperand(1) == afterStore && sum->getOperand(1) == afterCall,
+          "A store through a potentially aliasing pointer and a call must invalidate loads");
+    check(phi->getOperand(2) == seven, "A load of the last stored address should forward the stored value");
+    check(result->getOperand(1) == joinedLoad, "A merged path must reload memory");
+    ir::IRVerifier().verify(module);
+}
+
+void testGlobalValueNumbering() {
+    ir::IRContext context;
+    ir::Module module(context);
+    ir::IRBuilder builder(context);
+    auto* i32 = context.getInt32Type();
+    auto* function = module.addFunction("diamond", i32, {i32, i32, context.getInt1Type()});
+    auto* entry = function->createBlock();
+    auto* left = function->createBlock();
+    auto* right = function->createBlock();
+    auto* join = function->createBlock();
+    auto* x = function->getArguments()[0].get();
+    auto* y = function->getArguments()[1].get();
+    builder.setBlock(entry);
+    auto* common = builder.createBinary(ir::Opcode::Mul, x, y);
+    builder.createBranch(function->getArguments()[2].get(), left, right);
+    builder.setBlock(left);
+    auto* leftOnly = builder.createBinary(ir::Opcode::Sub, x, y);
+    builder.createBranch(join);
+    builder.setBlock(right);
+    auto* rightOnly = builder.createBinary(ir::Opcode::Sub, x, y);
+    builder.createBranch(join);
+    builder.setBlock(join);
+    auto* phi = builder.createPhi(i32);
+    phi->addIncoming(leftOnly, left);
+    phi->addIncoming(rightOnly, right);
+    auto* duplicate = builder.createBinary(ir::Opcode::Mul, y, x);
+    auto* result = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, phi, duplicate));
+    builder.createReturn(result);
+
+    ir::IRVerifier().verify(module);
+    check(ir::optimizeScalars(*function), "GVN should reuse definitions dominating a join");
+    check(result->getOperand(1) == common, "The multiply from entry must replace the multiply at the join");
+    check(phi->getOperand(0) == leftOnly && phi->getOperand(2) == rightOnly,
+          "Definitions on mutually exclusive paths cannot substitute for each other");
+    ir::IRVerifier().verify(module);
+}
+
+void testLoopInvariantMotion() {
+    ir::IRContext context;
+    ir::Module module(context);
+    ir::IRBuilder builder(context);
+    auto* i32 = context.getInt32Type();
+    auto* invariantGlobal = module.addGlobal("invariant", i32, false, {9});
+    auto* updatedGlobal = module.addGlobal("updated", i32, false, {1});
+    auto* function = module.addFunction("loop_motion", i32, {i32, context.getPointerType(i32)});
+    auto* entry = function->createBlock();
+    auto* header = function->createBlock();
+    auto* body = function->createBlock();
+    auto* after = function->createBlock();
+    auto* count = function->getArguments()[0].get();
+    auto* pointer = function->getArguments()[1].get();
+    auto* zero = context.getInt(i32, 0);
+    auto* one = context.getInt(i32, 1);
+    builder.setBlock(entry);
+    builder.createBranch(header);
+    builder.setBlock(header);
+    auto* index = builder.createPhi(i32);
+    index->addIncoming(zero, entry);
+    builder.createBranch(builder.createCompare("slt", index, count), body, after);
+    builder.setBlock(body);
+    auto* fixed = static_cast<ir::Instruction*>(builder.createLoad(invariantGlobal));
+    auto* varying = static_cast<ir::Instruction*>(builder.createLoad(updatedGlobal));
+    auto* unknown = static_cast<ir::Instruction*>(builder.createLoad(pointer));
+    auto* factor = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, count, fixed));
+    auto* quotient = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::SDiv, factor, count));
+    auto* sum = builder.createBinary(ir::Opcode::Add, varying, unknown);
+    builder.createStore(builder.createBinary(ir::Opcode::Add, sum, quotient), updatedGlobal);
+    index->addIncoming(builder.createBinary(ir::Opcode::Add, index, one), body);
+    builder.createBranch(header);
+    builder.setBlock(after);
+    builder.createReturn(builder.createLoad(updatedGlobal));
+
+    ir::IRVerifier().verify(module);
+    ir::CFG cfg(*function);
+    check(ir::optimizeLoops(cfg), "LICM should find a natural loop and hoist safe invariants");
+    check(fixed->getParent() == entry && factor->getParent() == entry &&
+          entry->getInstructions().front().get() == fixed, "Hoisted definitions must keep dependency order");
+    check(varying->getParent() == body && unknown->getParent() == body && quotient->getParent() == body,
+          "LICM must preserve the loop writes, unproven loads and potentially trapping division");
+    check(!ir::optimizeLoops(cfg), "LICM should be stable");
+    ir::IRVerifier().verify(module);
+}
+
+void testConditionalCodeMotion() {
+    ir::IRContext context;
+    ir::Module module(context);
+    ir::IRBuilder builder(context);
+    auto* i32 = context.getInt32Type();
+    auto* function = module.addFunction("guarded", i32, {i32, i32, context.getInt1Type()});
+    auto* entry = function->createBlock();
+    auto* left = function->createBlock();
+    auto* right = function->createBlock();
+    auto* join = function->createBlock();
+    auto* x = function->getArguments()[0].get();
+    auto* y = function->getArguments()[1].get();
+    builder.setBlock(entry);
+    auto* product = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Mul, x, y));
+    auto* result = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::Add, product, x));
+    auto* quotient = static_cast<ir::Instruction*>(builder.createBinary(ir::Opcode::SDiv, x, y));
+    builder.createBranch(function->getArguments()[2].get(), left, right);
+    builder.setBlock(left);
+    builder.createBranch(join);
+    builder.setBlock(right);
+    builder.createBranch(join);
+    builder.setBlock(join);
+    auto* phi = builder.createPhi(i32);
+    phi->addIncoming(result, left);
+    phi->addIncoming(quotient, right);
+    builder.createReturn(phi);
+
+    ir::IRVerifier().verify(module);
+    ir::CFG cfg(*function);
+    check(ir::sinkConditionalExpressions(cfg), "Only the branch using the result needs to compute it");
+    check(left->getInstructions().front().get() == product && result->getParent() == left,
+          "Phi-edge uses and dependent calculations must sink in definition order");
+    check(quotient->getParent() == entry, "A potentially exceptional division must keep its position");
+    ir::IRVerifier().verify(module);
+}
+
 } // namespace
 
 int main() {
@@ -231,7 +470,12 @@ int main() {
         testCyclicTeardown();
         testStructuredIRAndVerifier();
         testPhiAndDominance();
-        std::cout << "IR core: 7 scenarios passed\n";
+        testScalarOptimization();
+        testCrossBlockLoadReuse();
+        testGlobalValueNumbering();
+        testLoopInvariantMotion();
+        testConditionalCodeMotion();
+        std::cout << "IR core: 12 scenarios passed\n";
     } catch (const std::exception& error) {
         std::cerr << "IR core test failed: " << error.what() << '\n';
         return 1;

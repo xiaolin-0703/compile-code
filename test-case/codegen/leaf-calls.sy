@@ -1,0 +1,29 @@
+int times = 0;
+
+int next() {
+    times = times + 1;
+    return times;
+}
+
+int square(int x) {
+    return x * x;
+}
+
+int adjust(int a[], int b[], int delta) {
+    int old = a[0];
+    b[0] = old + delta;
+    return a[0] - old;
+}
+
+int main() {
+    int n = get_int();
+    int data[1] = {3};
+    int i = 0, total = 0;
+    while (i < n) {
+        total = total + square(next());
+        i = i + 1;
+    }
+    int diff = adjust(data, data, -5);
+    printf("%d %d %d %d\n", total, times, diff, data[0]);
+    return 0;
+}

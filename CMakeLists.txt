@@ -11,6 +11,11 @@ add_executable(Compiler
     front-end/Lexer.cpp
 )
 
+# Compile.cpp includes the header-only optimizer and can exceed the COFF section limit.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(Compiler PRIVATE -Wa,-mbig-obj)
+endif()
+
 target_include_directories(Compiler PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/front-end"

@@ -1,0 +1,22 @@
+int classify(int x, int y) {
+    int result = 0;
+    if (x == y) result = result + 1;
+    else result = result + 2;
+    if (x != y) result = result + 4;
+    if (x < 0) result = result + 8;
+    if (x <= 0) result = result + 16;
+    if (x > 0) result = result + 32;
+    if (x >= 0) result = result + 64;
+    return result;
+}
+
+int main() {
+    int x = get_int();
+    char byte = (char)get_int();
+    printf("%d %d %d %d %d %d %d %d\n", x / 3, x % 3, x / 7, x % (-7),
+           x / (-11), x % 11, x / 2147483647, x % 2147483647);
+    printf("%d %d %d %d\n", (int)(byte / (char)7), (int)(byte % (char)7),
+           (int)(byte / (char)253), (int)(byte % (char)253));
+    printf("%d %d %d\n", classify(-1, 0), classify(0, 0), classify(1, 0));
+    return 0;
+}

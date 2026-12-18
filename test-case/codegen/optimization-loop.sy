@@ -1,0 +1,35 @@
+int calls = 0;
+
+int tick() {
+    calls = calls + 1;
+    return calls;
+}
+
+int rotate(int n, int a, int b) {
+    while (n > 0) {
+        int old = a;
+        a = b;
+        b = old;
+        n = n - 1;
+    }
+    return a * 100 + b;
+}
+
+int mutate(int first[], int second[]) {
+    int before = first[0];
+    second[0] = before + 7;
+    return first[0] + before;
+}
+
+int main() {
+    int x = get_int();
+    int data[1] = {x};
+    int product = (x + 3) * (3 + x);
+    int zero = 0 * tick();
+    if (0 && tick()) zero = 1;
+    int changed = mutate(data, data);
+    printf("%d %d %d %d %d %d %d %d %d %d\n", rotate(5, 2, 9),
+           product, changed, calls + zero, x / 8, x % 8, x / (-8), x % (-8),
+           (int)((char)x + (char)20), data[0]);
+    return 0;
+}

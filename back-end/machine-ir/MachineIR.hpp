@@ -23,6 +23,16 @@ inline constexpr bool fitsSignedImmediate(std::int64_t value) {
     return value >= -32768 && value <= 32767;
 }
 
+inline constexpr std::string_view oppositeBranch(std::string_view opcode) {
+    if (opcode == "beq") return "bne";
+    if (opcode == "bne") return "beq";
+    if (opcode == "bgez") return "bltz";
+    if (opcode == "bltz") return "bgez";
+    if (opcode == "bgtz") return "blez";
+    if (opcode == "blez") return "bgtz";
+    return {};
+}
+
 enum class StackArea { Local, Incoming, Outgoing };
 struct StackAddress {
     StackArea area;

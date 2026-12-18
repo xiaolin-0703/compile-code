@@ -1,0 +1,39 @@
+int fixed[4] = {3, 5, 7, 11};
+int changing = 2;
+
+int reuse(int a, int b, int flag) {
+    int first = a * b;
+    if (flag != 0) first = first + 1;
+    else first = first - 1;
+    return first + b * a;
+}
+
+int accumulate(int n, int a, int b) {
+    int sum = 0;
+    int i = 0;
+    while (i < n) {
+        int j = 0;
+        int coeff = (a * b + 7) * (a - b + 2);
+        while (j < 4) {
+            int fixedValue = fixed[2];
+            int offset = (a + b) * 5;
+            if (j == 2) {
+                j = j + 1;
+                continue;
+            }
+            sum = sum + coeff + fixedValue + offset + changing + i - j;
+            changing = changing + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return sum;
+}
+
+int main() {
+    int n = get_int();
+    printf("%d %d\n", reuse(13, 7, 1), reuse(13, 7, 0));
+    printf("%d ", accumulate(0, 5, 3));
+    printf("%d %d\n", accumulate(n, 13, 7), changing);
+    return 0;
+}

@@ -144,7 +144,7 @@ public:
                         const BasicBlock* useBlock = block.get();
                         if (phi && i % 2 == 0) useBlock = static_cast<BasicBlock*>(instruction->getOperand(i + 1));
                         if (!cfg.reachable.count(useBlock)) continue;
-                        require(cfg.dominators[useBlock].count(definition->getParent()) != 0, "Definition does not dominate use");
+                        require(cfg.dominates(definition->getParent(), useBlock), "Definition does not dominate use");
                         if (definition->getParent() == useBlock && !phi) {
                             require(positions.at(definition) < positions.at(instruction.get()), "Use precedes definition");
                         }
