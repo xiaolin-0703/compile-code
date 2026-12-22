@@ -99,9 +99,51 @@ inline constexpr std::array<Register, 14> colors{{
 }};
 inline constexpr std::size_t firstSaved = 6;
 
+// 只折叠相邻指令之间唯一的一次使用。不能越过标签、调用或其他参数的赋值。
+// 例如 addiu %x, ... ; move $a0, %x 可直接写入 $a0，返回值也可直接从 $v0 读取。
+inline void foldCallMoves(Function& function) {
+    std::vector<std::size_t> uses(function.virtualRegisters);
+    for (const auto& statement : function.body) {
+        if (const auto* inst = std::get_if<Instruction>(&statement)) {
+            forEachVirtualUse(*inst, [&](const Value&, std::size_t id) { ++uses[id]; });
+        }
+    }
+    auto& body = function.body;
+    std::size_t end = 0;
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        auto* prev = end ? std::get_if<Instruction>(&body[end - 1]) : nullptr;
+        auto* inst = std::get_if<Instruction>(&body[i]);
+        const auto* dest = prev && prev->destination ? std::get_if<VirtualRegister>(&*prev->destination) : nullptr;
+        if (inst && dest && uses[dest->id] == 1) {
+            if (inst->opcode == "move" && std::holds_alternative<Register>(*inst->destination)) {
+                const auto* src = std::get_if<VirtualRegister>(&std::get<Value>(inst->operands.front()));
+                if (src && src->id == dest->id) {
+                    prev->destination = inst->destination;
+                    continue;
+                }
+            }
+            if (prev->opcode == "move") {
+                const auto& source = std::get<Value>(prev->operands.front());
+                if (std::holds_alternative<Register>(source)) {
+                    forEachVirtualUse(*inst, [&](Value& value, std::size_t id) {
+                        if (id == dest->id) {
+                            value = source;
+                            --end;
+                        }
+                    });
+                }
+            }
+        }
+        if (i != end) body[end] = std::move(body[i]);
+        ++end;
+    }
+    body.resize(end);
+}
+
 inline void allocate(Function& function) {
     const auto count = function.virtualRegisters;
     if (count == 0) return;
+    foldCallMoves(function);
     auto blocks = buildBlocks(function);
     computeLiveness(blocks);
 

@@ -1,0 +1,22 @@
+int tree(int depth, int seed, int scale) {
+    if (depth <= 0) return seed;
+    int left = tree(depth - 1, seed + 1, scale);
+    int right = tree(depth - 1, seed - 1, scale);
+    return left + scale * right;
+}
+
+int descend(int n, int acc) {
+    if (0 < n) return descend(n - 1, acc + n);
+    return acc;
+}
+
+int fifth(int n, int a, int b, int c, int d) {
+    if (n == 0) return d;
+    return fifth(n - 1, b, c, d, a);
+}
+
+int main() {
+    int n = get_int();
+    printf("%d %d %d\n", tree(n, 3, 2), descend(n, 10), fifth(n, 1, 2, 3, 4));
+    return 0;
+}

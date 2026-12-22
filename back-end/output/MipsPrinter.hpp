@@ -132,20 +132,25 @@ class MipsPrinter {
             if (spilled) stackAccess("sw", destination, frame.offset(*spilled));
         }
 
+        void printStatements(const std::vector<Statement>& statements) {
+            for (const auto& statement : statements) {
+                if (const auto* label = std::get_if<Label>(&statement)) out << label->name << ":\n";
+                else print(std::get<Instruction>(statement));
+            }
+        }
+
     public:
         FunctionPrinter(std::ostream& out, const Function& function, bool isMain)
             : out(out), frame(function, isMain) {}
 
         void print(const Function& function, bool isMain) {
             out << function.label.name << ":\n";
+            printStatements(function.entryGuard);
             addStackOffset("$sp", -frame.size);
             const bool saveRa = !isMain && function.savesReturnAddress;
             if (saveRa) stackAccess("sw", "$ra", frame.returnAddress);
 
-            for (const auto& statement : function.body) {
-                if (const auto* label = std::get_if<Label>(&statement)) out << label->name << ":\n";
-                else print(std::get<Instruction>(statement));
-            }
+            printStatements(function.body);
             if (saveRa) stackAccess("lw", "$ra", frame.returnAddress);
             addStackOffset("$sp", frame.size);
             if (isMain) out << "    li $v0, 10\n    syscall\n";

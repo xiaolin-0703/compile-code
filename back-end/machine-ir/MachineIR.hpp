@@ -60,6 +60,8 @@ struct StackObject {
 struct Function {
     Label label;
     Label exit;
+    // 建栈前的快速返回路径只使用物理寄存器，不参与栈布局或着色。
+    std::vector<Statement> entryGuard;
     std::vector<Statement> body;
     std::vector<StackObject> locals;
     std::size_t virtualRegisters = 0;

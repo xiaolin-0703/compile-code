@@ -357,10 +357,12 @@ class MipsLowering {
     }
 
     void lowerCompare(const ir::ICmpInst& instruction) {
+        emitCompare(instruction, result(instruction), read(instruction.getOperand(0)), read(instruction.getOperand(1)));
+    }
+
+    template<class Reg>
+    void emitCompare(const ir::ICmpInst& instruction, Reg destination, Value left, Value right) {
         const auto& predicate = instruction.getPredicate();
-        const auto destination = result(instruction);
-        auto left = read(instruction.getOperand(0));
-        auto right = read(instruction.getOperand(1));
         if (predicate == "eq" || predicate == "ne") {
             // 优化：与零比较直接产生规范的 0/1，省去 seq/sne 伪指令的展开。
             if (std::holds_alternative<std::int64_t>(left)) std::swap(left, right);
@@ -510,6 +512,17 @@ class MipsLowering {
                 else emit(opcode, {read(branch->left), target});
                 return;
             }
+            // 比较结果只有这一个用户时，反转分支即可省去紧邻的布尔取反。
+            if (!function.body.empty()) {
+                const auto* last = std::get_if<Instruction>(&function.body.back());
+                if (last && last->opcode == "xori" && last->destination &&
+                    std::holds_alternative<VirtualRegister>(*last->destination) &&
+                    std::get<VirtualRegister>(*last->destination).id == result(*compare).id &&
+                    std::get<std::int64_t>(last->operands[1]) == 1) {
+                    function.body.pop_back();
+                    onTrue = !onTrue;
+                }
+            }
         }
         emit(onTrue ? "bne" : "beq", {read(condition), Value(zeroRegister), target});
     }
@@ -550,40 +563,245 @@ class MipsLowering {
         body.resize(end);
     }
 
-    // i < bound 成立后执行一次 i++，新值至多等于 bound，不可能溢出。
-    // 仅当本条回边恰好前进一步、上界在本次迭代中不变时，才可改用 bne。
-    static const ir::PhiInst* unitCounter(const ir::ICmpInst& test, const ir::BasicBlock* latch) {
+    struct CountedLoop {
+        const ir::PhiInst* counter;
+        const ir::BinaryInst* update;
+        const ir::Value* bound;
+        bool descending;
+        bool inclusive;
+    };
+
+    // 统一 i < n、n > i 及其倒计数形式。只有朝固定终点移动一步才不会越过它。
+    static std::optional<CountedLoop> unitCounter(const ir::ICmpInst& test, const ir::BasicBlock* latch) {
+        const auto& pred = test.getPredicate();
+        if (pred != "slt" && pred != "sgt" && pred != "sle" && pred != "sge") return std::nullopt;
         const auto* counter = dynamic_cast<const ir::PhiInst*>(test.getOperand(0));
-        if (test.getPredicate() != "slt" || !counter || counter->getParent() != test.getParent() ||
-            !counter->getType()->isInteger(32)) return nullptr;
-        const auto* bound = dynamic_cast<const ir::Instruction*>(test.getOperand(1));
-        if (bound && bound->getParent() == test.getParent()) return nullptr;
+        const bool reversed = !counter || counter->getParent() != test.getParent();
+        if (reversed) counter = dynamic_cast<const ir::PhiInst*>(test.getOperand(1));
+        if (!counter || counter->getParent() != test.getParent() ||
+            !counter->getType()->isInteger(32)) return std::nullopt;
+        const auto* bound = test.getOperand(reversed ? 0 : 1);
+        const auto* inst = dynamic_cast<const ir::Instruction*>(bound);
+        if (inst && inst->getParent() == test.getParent()) return std::nullopt;
+        const bool descending = (pred == "sgt" || pred == "sge") != reversed;
         for (std::size_t i = 0; i < counter->getOperandCount(); i += 2) {
             if (counter->getOperand(i + 1) != latch) continue;
             const auto* add = dynamic_cast<const ir::BinaryInst*>(counter->getOperand(i));
-            if (!add || add->getOpcode() != ir::Opcode::Add) return nullptr;
+            if (!add || add->getOpcode() != (descending ? ir::Opcode::Sub : ir::Opcode::Add)) break;
             const auto index = add->getOperand(0) == counter ? 0 : 1;
+            if (descending && index != 0) break;
             const auto* step = dynamic_cast<const ir::ConstantInt*>(add->getOperand(1 - index));
-            if (add->getOperand(index) == counter && step && step->getBits() == 1) return counter;
+            if (add->getOperand(index) == counter && step && step->getBits() == 1) {
+                return CountedLoop{counter, add, bound, descending, pred == "sle" || pred == "sge"};
+            }
         }
-        return nullptr;
+        return std::nullopt;
     }
 
-    // 固定次数的短直线循环按 4 或 2 展开。包含 phi 回写，下一份从更新后的值开始。
-    void unrollBody(const ir::PhiInst& counter, const ir::ConstantInt& bound,
-                    const ir::BasicBlock* latch, std::size_t begin) {
-        auto& body = function.body;
-        if (counter.getOperandCount() != 4 || body.size() - begin > 16) return;
-        const auto* start = dynamic_cast<const ir::ConstantInt*>(
+    static const ir::ConstantInt* constantStart(const ir::PhiInst& counter, const ir::BasicBlock* latch) {
+        if (counter.getOperandCount() != 4) return nullptr;
+        return dynamic_cast<const ir::ConstantInt*>(
             counter.getOperand(counter.getOperand(1) == latch ? 2 : 0));
-        if (!start) return;
-        const auto count = bound.getSignedValue() - start->getSignedValue();
-        if (count <= 0 || count % 2 != 0) return;
+    }
+
+    struct SumPattern {
+        const ir::PhiInst* sum;
+        const ir::Value* invariant;
+        int invariantSign;
+        int indexSign;
+    };
+
+    // 从回边展开加减表达式，匹配 s' = s ± i ± c。先更新 i 再累加也会展开为 i ± 1。
+    static std::optional<SumPattern> matchSum(const CountedLoop& loop, const ir::BasicBlock* latch) {
+        const auto* header = loop.counter->getParent();
+        const ir::PhiInst* sum = nullptr;
+        for (const auto& inst : header->getInstructions()) {
+            const auto* phi = dynamic_cast<const ir::PhiInst*>(inst.get());
+            if (!phi || phi == loop.counter) continue;
+            if (sum || !phi->getType()->isInteger(32)) return std::nullopt;
+            sum = phi;
+        }
+        if (!sum || latch->getInstructions().size() > 4) return std::nullopt;
+        // 删除循环体前排除副作用、截断和中间值外用。允许计数器更新同时供求和与回边使用。
+        for (const auto& inst : latch->getInstructions()) {
+            if (inst.get() == latch->getTerminator()) continue;
+            if ((inst->getOpcode() != ir::Opcode::Add && inst->getOpcode() != ir::Opcode::Sub) ||
+                !inst->getType()->isInteger(32)) return std::nullopt;
+            for (const auto* use : inst->getUses()) {
+                const auto* user = dynamic_cast<const ir::Instruction*>(use->getUser());
+                if (!user || (user != loop.counter && user != sum && user->getParent() != latch)) {
+                    return std::nullopt;
+                }
+            }
+        }
+        const ir::Value* next = nullptr;
+        for (std::size_t i = 0; i < sum->getOperandCount(); i += 2) {
+            if (sum->getOperand(i + 1) == latch) next = sum->getOperand(i);
+        }
+        if (!next) return std::nullopt;
+        std::vector<std::pair<const ir::Value*, int>> terms{{next, 1}};
+        SumPattern pattern{sum, nullptr, 0, 0};
+        int sums = 0;
+        while (!terms.empty()) {
+            const auto [term, sign] = terms.back();
+            terms.pop_back();
+            const auto* inst = dynamic_cast<const ir::Instruction*>(term);
+            if (term == sum) sums += sign;
+            else if (term == loop.counter) pattern.indexSign += sign;
+            else if (inst && inst->getParent() == latch) {
+                terms.emplace_back(inst->getOperand(0), sign);
+                terms.emplace_back(inst->getOperand(1), inst->getOpcode() == ir::Opcode::Sub ? -sign : sign);
+            } else {
+                if (pattern.invariant || (inst && inst->getParent() == header)) return std::nullopt;
+                pattern.invariant = term;
+                pattern.invariantSign = sign;
+            }
+        }
+        if (sums != 1 || pattern.indexSign < -1 || pattern.indexSign > 1 ||
+            (!pattern.indexSign && !pattern.invariant)) return std::nullopt;
+        return pattern;
+    }
+
+    // 入口已检查循环至少执行一次。含等号的条件在有符号极值处不会正常退出，
+    // 常量极值不折叠，动态极值保留原始单步执行和回边。
+    bool foldSum(const CountedLoop& loop, const ir::BasicBlock* latch, std::size_t begin) {
+        const auto pattern = matchSum(loop, latch);
+        if (!pattern) return false;
+        const auto* start = constantStart(*loop.counter, latch);
+        const auto* limit = dynamic_cast<const ir::ConstantInt*>(loop.bound);
+        const std::int64_t step = loop.descending ? -1 : 1;
+        const std::int64_t extreme = loop.descending ? std::numeric_limits<std::int32_t>::min()
+                                                     : std::numeric_limits<std::int32_t>::max();
+        if (loop.inclusive && limit && limit->getSignedValue() == extreme) return false;
+        if (start && limit && step * (limit->getSignedValue() - start->getSignedValue()) + loop.inclusive < 8) {
+            return false;
+        }
+        const auto bound = read(loop.bound), counter = read(loop.counter);
+        if (loop.inclusive && !limit) {
+            const auto fast = localLabel();
+            function.body.insert(function.body.begin() + begin,
+                Instruction{"bne", std::nullopt, {bound, Value(extreme), fast}});
+            emitEdge(latch, loop.counter->getParent());
+            mark(fast);
+        } else {
+            function.body.resize(begin);
+        }
+        const auto [sum, invariant, invariantSign, indexSign] = *pattern;
+        // k 为无符号迭代次数。退出时 i 等于严格区间的终点。
+        Value end = bound;
+        if (loop.inclusive && limit) {
+            end = limit->getSignedValue() + step;
+        } else if (loop.inclusive) {
+            const auto adjusted = newRegister();
+            addValues(adjusted, bound, Value(step));
+            end = adjusted;
+        }
+        const auto count = newRegister();
+        if (loop.descending) define("subu", count, {counter, end});
+        else define("subu", count, {end, counter});
+        // 累加 k 倍首项，再按步长和下标的符号加减三角数。
+        auto accumulate = [this, acc = sum](VirtualRegister term, int sign) {
+            define(sign > 0 ? "addu" : "subu", result(*acc), {read(acc), Value(term)});
+        };
+        Value first = invariant ? read(invariant) : counter;
+        if (indexSign && invariant) {
+            const auto combined = newRegister();
+            if (invariantSign == indexSign) addValues(combined, first, counter);
+            else define("subu", combined, {first, counter});
+            first = combined;
+        }
+        const auto delta = newRegister();
+        multiply(delta, Value(count), first);
+        accumulate(delta, invariant ? invariantSign : indexSign);
+        if (indexSign) {
+            // 先将偶数因子除以 2，再取乘积低 32 位，避免先乘后移丢失最高位。
+            const auto half = newRegister(), odd = newRegister(), triangle = newRegister();
+            define("srl", half, {Value(count), std::int64_t{1}});
+            define("addiu", odd, {Value(count), std::int64_t{-1}});
+            define("ori", odd, {Value(odd), std::int64_t{1}});
+            multiply(triangle, Value(half), Value(odd));
+            accumulate(triangle, loop.descending ? -indexSign : indexSign);
+        }
+        define("move", result(*loop.counter), {end});
+        return true;
+    }
+
+    // 动态展开只覆盖短小的寄存器计算，控制代码增长和寄存器压力。
+    bool canRepeat(std::size_t begin, bool dynamic = false) const {
+        const auto& body = function.body;
+        if (body.size() - begin > (dynamic ? 12u : 16u)) return false;
         for (std::size_t i = begin; i < body.size(); ++i) {
             const auto* inst = std::get_if<Instruction>(&body[i]);
             if (!inst || inst->opcode == "jal" || inst->opcode == "syscall" ||
-                inst->opcode == "j" || !oppositeBranch(inst->opcode).empty()) return;
+                inst->opcode == "j" || !oppositeBranch(inst->opcode).empty()) return false;
+            if (dynamic && (inst->opcode == "lw" || inst->opcode == "lbu" ||
+                            inst->opcode == "sw" || inst->opcode == "sb")) return false;
         }
+        return true;
+    }
+
+    // 入口已检查方向。先执行不足一组的余数，再按整组执行。
+    // 即使两端之差超出有符号范围，subu 的低位仍然给出正确的余数。
+    void unrollCounted(const CountedLoop& loop, const ir::ICmpInst& test, const Label& exit,
+                       std::size_t begin, std::optional<std::int64_t> count) {
+        auto& body = function.body;
+        const auto counter = read(loop.counter), bound = read(loop.bound);
+        constexpr int factor = 8;
+        std::vector<Statement> iteration(body.begin() + begin, body.end());
+        body.resize(begin);
+        const auto bulk = localLabel();
+        auto check = [&](bool again, const Label& target) {
+            // <= 和 >= 不能简单把终点加减一，INT_MAX/INT_MIN 时会回绕。
+            if (loop.inclusive) {
+                if (needsResult(test)) lowerCompare(test);
+                emitConditional(&test, again, target);
+            } else {
+                emit(again ? "bne" : "beq", {counter, bound, target});
+            }
+        };
+        if (count) {
+            // 已知至少有一组，剩余迭代只在入口执行一次。
+            for (int i = 0; i < *count % factor; ++i) body.insert(body.end(), iteration.begin(), iteration.end());
+        } else {
+            const auto remaining = newRegister();
+            const auto peel = localLabel();
+            if (loop.descending) define("subu", remaining, {counter, bound});
+            else define("subu", remaining, {bound, counter});
+            if (loop.inclusive) define("addiu", remaining, {Value(remaining), std::int64_t{1}});
+            define("andi", remaining, {Value(remaining), std::int64_t{factor - 1}});
+            emit("beq", {Value(remaining), Value(zeroRegister), bulk});
+            mark(peel);
+            body.insert(body.end(), iteration.begin(), iteration.end());
+            define("addiu", remaining, {Value(remaining), std::int64_t{-1}});
+            emit("bne", {Value(remaining), Value(zeroRegister), peel});
+            check(false, exit);
+        }
+        mark(bulk);
+        // 余数部分保留单步。整组内若 i 仅供比较和更新，且 i' 只回写给 i，
+        // 则没有指令观察中间的计数值，可以把 8 条加减合成一条。
+        const bool batchCounter = loop.counter->getUseCount() == 2 && loop.update->getUseCount() == 1;
+        if (batchCounter) {
+            const auto i = result(*loop.counter), next = result(*loop.update);
+            iteration.erase(std::remove_if(iteration.begin(), iteration.end(), [&](const Statement& statement) {
+                const auto& inst = std::get<Instruction>(statement);
+                const auto* dest = inst.destination ? std::get_if<VirtualRegister>(&*inst.destination) : nullptr;
+                return dest && (dest->id == i.id || dest->id == next.id);
+            }), iteration.end());
+        }
+        for (int i = 0; i < factor; ++i) body.insert(body.end(), iteration.begin(), iteration.end());
+        if (batchCounter) {
+            define("addiu", result(*loop.counter), {counter, std::int64_t{loop.descending ? -factor : factor}});
+        }
+        check(true, bulk);
+    }
+
+    void unrollBody(const ir::PhiInst& counter, const ir::ConstantInt& bound,
+                    const ir::BasicBlock* latch, std::size_t begin) {
+        auto& body = function.body;
+        const auto* start = constantStart(counter, latch);
+        if (!start || !canRepeat(begin)) return;
+        const auto count = bound.getSignedValue() - start->getSignedValue();
+        if (count <= 0 || count % 2 != 0) return;
         const std::vector<Statement> iteration(body.begin() + begin, body.end());
         const int factor = count % 4 == 0 ? 4 : 2;
         for (int i = 1; i < factor; ++i) body.insert(body.end(), iteration.begin(), iteration.end());
@@ -605,14 +823,33 @@ class MipsLowering {
             !cfg.dominates(body, latch) || body->getInstructions().front()->getOpcode() == ir::Opcode::Phi ||
             exit->getInstructions().front()->getOpcode() == ir::Opcode::Phi) return false;
 
+        const auto loop = unitCounter(*test, latch);
+        if (loop && body == latch && foldSum(*loop, latch, begin)) {
+            emit("j", {blockLabels.at(exit)});
+            return true;
+        }
         // 保留入口的原始条件，零次循环仍直接退出。回边先更新所有 phi，再在尾部判断。
         emitPhiCopies(latch, header);
         const auto nearbyExit = localLabel();
-        const auto* counter = unitCounter(*test, latch);
-        const auto* limit = dynamic_cast<const ir::ConstantInt*>(test->getOperand(1));
-        if (counter && limit && body == latch) unrollBody(*counter, *limit, latch, begin);
-        if (counter && !limit) {
-            emit("beq", {read(counter), read(test->getOperand(1)), nearbyExit});
+        const auto* limit = loop ? dynamic_cast<const ir::ConstantInt*>(loop->bound) : nullptr;
+        const auto* start = limit ? constantStart(*loop->counter, latch) : nullptr;
+        std::optional<std::int64_t> count;
+        if (start) {
+            const auto delta = limit->getSignedValue() - start->getSignedValue();
+            count = (loop->descending ? -delta : delta) + loop->inclusive;
+        }
+        if (loop && body == latch && (!count || *count >= 8) &&
+            (!loop->descending || header->getInstructions().size() <= 4) && canRepeat(begin, true)) {
+            unrollCounted(*loop, *test, nearbyExit, begin, count);
+            mark(nearbyExit);
+            emit("j", {blockLabels.at(exit)});
+            return true;
+        }
+        if (limit && !loop->descending && !loop->inclusive && body == latch) {
+            unrollBody(*loop->counter, *limit, latch, begin);
+        }
+        if (loop && !loop->inclusive && (!limit || limit->getBits() == 0)) {
+            emit("beq", {read(loop->counter), read(loop->bound), nearbyExit});
         } else {
             if (needsResult(*test)) lowerCompare(*test);
             emitConditional(test, false, nearbyExit);
@@ -702,6 +939,52 @@ class MipsLowering {
         }
     }
 
+    // 入口只有比较和分支，且一侧直接返回时，把测试放在建立栈帧之前。
+    // 递归到达终止条件时，既不修改 $ra 和 $s 寄存器，也无需保存它们。
+    const ir::BasicBlock* lowerEntryGuard(const ir::Function& source, const ir::CFG& cfg) {
+        const auto* entry = source.getEntry();
+        if (function.label.name == "main" || !cfg.predecessors.at(entry).empty() ||
+            entry->getInstructions().size() != 2) return nullptr;
+        const auto* branch = dynamic_cast<const ir::BranchInst*>(entry->getTerminator());
+        if (!branch || !branch->isConditional() || branch->getOperand(1) == branch->getOperand(2)) return nullptr;
+        const auto* test = dynamic_cast<const ir::ICmpInst*>(branch->getOperand(0));
+        if (!test || test->getParent() != entry || !usedByBranchOnly(*test) ||
+            !test->getOperand(0)->getType()->isInteger(32)) return nullptr;
+        // 此处不能读取栈参数、局部变量或尚未定义的虚拟寄存器。
+        auto incoming = [&](const ir::Value* value) -> std::optional<Value> {
+            if (dynamic_cast<const ir::ConstantInt*>(value)) return read(value);
+            for (std::size_t i = 0; i < source.getArguments().size() && i < argumentRegisters.size(); ++i) {
+                if (source.getArguments()[i].get() == value) return Value(argumentRegisters[i]);
+            }
+            return std::nullopt;
+        };
+        const auto lhs = incoming(test->getOperand(0)), rhs = incoming(test->getOperand(1));
+        if (!lhs || !rhs) return nullptr;
+        for (int side : {1, 2}) {
+            const auto* fast = static_cast<const ir::BasicBlock*>(branch->getOperand(side));
+            const auto* ret = fast->getTerminator();
+            if (cfg.predecessors.at(fast).size() != 1 || fast->getInstructions().size() != 1 ||
+                ret->getOpcode() != ir::Opcode::Return) continue;
+            const auto value = ret->getOperandCount() ? incoming(ret->getOperand(0)) : std::nullopt;
+            if (ret->getOperandCount() && !value) continue;
+            const auto slow = localLabel();
+            if (auto direct = comparisonBranch(*test)) {
+                const auto op = side == 1 ? oppositeBranch(direct->opcode) : direct->opcode;
+                if (direct->right) emit(op, {*lhs, *rhs, slow});
+                else emit(op, {*incoming(direct->left), slow});
+            } else {
+                emitCompare(*test, returnRegister, *lhs, *rhs);
+                emit(side == 1 ? "beq" : "bne", {Value(returnRegister), Value(zeroRegister), slow});
+            }
+            if (value) define("move", returnRegister, {*value});
+            emit("jr", {Value(Register{"$ra"})});
+            mark(slow);
+            function.entryGuard.swap(function.body);
+            return fast;
+        }
+        return nullptr;
+    }
+
     Function lowerFunction(const ir::Function& source) {
         function = Function{};
         function.label = functionLabels.at(&source);
@@ -709,6 +992,8 @@ class MipsLowering {
         nextLabel = 0;//函数内部额外标签编号
         blockLabels.clear();
         values.clear();
+        const ir::CFG cfg(source);
+        const auto* fastReturn = lowerEntryGuard(source, cfg);
         for (std::size_t i = 0; i < source.getBlocks().size(); ++i) {
             const auto* block = source.getBlocks()[i].get();
             blockLabels.emplace(block, Label{function.label.name + "_bb_" + std::to_string(i)});
@@ -737,13 +1022,18 @@ class MipsLowering {
                 }
             }
         }
-        const ir::CFG cfg(source);
         const auto& blocks = source.getBlocks();
         for (std::size_t i = 0; i < blocks.size(); ++i) {
             const auto& block = blocks[i];
+            if (block.get() == fastReturn) continue;
             blockQuotients.clear();
             const auto* nextBlock = i + 1 < blocks.size() ? blocks[i + 1].get() : nullptr;
             mark(blockLabels.at(block.get()));
+            if (fastReturn && block.get() == source.getEntry()) {
+                const auto& successors = cfg.successors.at(block.get());
+                emitEdge(block.get(), successors[0] == fastReturn ? successors[1] : successors[0]);
+                continue;
+            }
             const auto begin = function.body.size();
             for (const auto& instruction : block->getInstructions()) {
                 lowerInstruction(*instruction, nextBlock, cfg, begin);

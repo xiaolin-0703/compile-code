@@ -1,0 +1,42 @@
+int decreasing(int i, int lo, int c) {
+    int total = 0;
+    while (lo <= i) {
+        total = total + c - i;
+        i = i - 1;
+    }
+    printf("%d ", i);
+    return total;
+}
+
+int preincrement(int end) {
+    int i = 0, total = 0;
+    while (i <= end) {
+        i = i + 1;
+        total = total + i;
+    }
+    return total;
+}
+
+int double_value(int count) {
+    int v = 1;
+    while (count > 0) {
+        v = v + v;
+        count = count - 1;
+    }
+    return v;
+}
+
+int main() {
+    int n = get_int();
+    int a = decreasing(n, 1, 13);
+    int b = decreasing(-4, 1, 13);
+    printf("%d %d %d %d\n", a, b, preincrement(n), preincrement(-1));
+    printf("%d %d %d %d\n", double_value(7), double_value(8), double_value(9), double_value(n));
+    int i = 1, total = 0;
+    while (i <= 1000) {
+        total = total + n;
+        i = i + 1;
+    }
+    printf("%d %d\n", total, i);
+    return 0;
+}
