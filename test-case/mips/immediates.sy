@@ -1,0 +1,10 @@
+int main() {
+    int x = get_int();
+    int values[3] = {7, 8, 9};
+    int y = 0;
+    if (x == 2) y = values[x] * 8;
+    if (x != 2) y = 1;
+    printf("%d %d %d %d %d %d\n", 32767 + x, x + 32768,
+           x - 32768, x - 32769, y, (int)((char)200 + (char)100));
+    return 0;
+}

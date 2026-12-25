@@ -16,8 +16,9 @@ public:
     ~User() override { dropAllReferences(); }
 
     std::size_t getOperandCount() const { return operands.size(); }
+    Use* getOperandUse(std::size_t index) const { return operands.at(index).get(); }
     Value* getOperand(std::size_t index) const {
-        return operands.at(index)->get();
+        return getOperandUse(index)->get();
     }
 
     void setOperand(std::size_t index, Value* value) {

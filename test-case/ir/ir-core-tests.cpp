@@ -220,6 +220,34 @@ void testPhiAndDominance() {
     expectException<std::logic_error>([&] { ir::IRVerifier().verify(module); }, "Verifier must check dominance");
 }
 
+void testLoopDominance() {
+    ir::IRContext context;
+    ir::Module module(context);
+    auto* function = module.addFunction("main", context.getInt32Type(), {});
+    auto* entry = function->createBlock();
+    auto* exit = function->createBlock();
+    auto* body = function->createBlock();
+    auto* head = function->createBlock();
+    auto* dead = function->createBlock();
+    ir::IRBuilder builder(context);
+    builder.setBlock(entry);
+    builder.createBranch(head);
+    builder.setBlock(head);
+    builder.createBranch(context.getInt(context.getInt1Type(), 1), body, exit);
+    builder.setBlock(body);
+    builder.createBranch(head);
+    builder.setBlock(dead);
+    builder.createBranch(exit);
+    builder.setBlock(exit);
+    builder.createReturn(context.getInt(context.getInt32Type(), 0));
+
+    ir::CFG cfg(*function);
+    check(cfg.dominates(head, exit) && cfg.dominates(head, body), "Loop header dominates both successors");
+    check(!cfg.dominates(body, exit) && !cfg.dominates(body, head), "Loop body can be skipped");
+    check(!cfg.reachable.count(dead) && !cfg.dominates(dead, exit), "Ignore unreachable predecessors");
+    ir::IRVerifier().verify(module);
+}
+
 } // namespace
 
 int main() {
@@ -231,7 +259,8 @@ int main() {
         testCyclicTeardown();
         testStructuredIRAndVerifier();
         testPhiAndDominance();
-        std::cout << "IR core: 7 scenarios passed\n";
+        testLoopDominance();
+        std::cout << "IR core: 8 scenarios passed\n";
     } catch (const std::exception& error) {
         std::cerr << "IR core test failed: " << error.what() << '\n';
         return 1;

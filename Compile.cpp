@@ -3,6 +3,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 #include "compileError.hpp"
 #include "Visitor.hpp"
@@ -12,11 +13,13 @@
 #include "middle-end/output/IRPrinter.hpp"
 #include "middle-end/output/IRVerifier.hpp"
 #include "back-end/lowering/MipsLowering.hpp"
+#include "back-end/optimize/MipsOptimizer.hpp"
 #include "back-end/output/MipsPrinter.hpp"
 
-int main(int argc, char*[]) {
-    if (argc != 1) {
-        std::cerr << "用法：Compiler\n";
+int main(int argc, char* argv[]) {
+    const bool optimizeMips = argc == 1;
+    if (!optimizeMips && (argc != 2 || std::string_view(argv[1]) != "--no-opt")) {
+        std::cerr << "用法：Compiler [--no-opt]\n";
         return 1;
     }
 
@@ -104,6 +107,7 @@ int main(int argc, char*[]) {
         ir::Module& module = generator.generate(ast);
         ir::IRVerifier().verify(module);
         mips::Program program = mips::MipsLowering(module).lower();
+        if (optimizeMips) mips::optimize(program);
 
         std::ostringstream irText;
         ir::IRPrinter().print(module, irText);

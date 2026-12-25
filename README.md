@@ -150,7 +150,17 @@ ConstantInt 保存整数位模式：getBits 取得无符号位模式，getSigned
 - **数据和数组。** 全局变量与字符串进入 `.data`。函数的 `alloca` 对象放进当前栈帧。`getelementptr` 按元素大小缩放下标，`char` 使用 `lbu/sb`，`int` 使用 `lw/sw`。
 - **控制流。** 基本块对应汇编标签。`phi` 在进入目标块的边上复制，先暂存所有来源，再写入目标，避免回边上的复制互相覆盖。
 - **函数调用。** 前四个实参使用 `$a0–$a3`，其余放入调用者的栈帧，返回值用 `$v0`。调用其他函数的普通函数保存 `$ra`，因此递归每一层都有独立的局部对象和返回地址。课程 I/O 函数映射到 MARS 系统调用。
-- **栈布局。** 每个虚拟寄存器使用独立的栈槽。`MipsPrinter` 在输出指令时加载所需的中间值，并将结果写回对应栈槽。它也负责计算局部对象和栈上传递参数的偏移，并展开超出 16 位立即数范围的地址。
+- **栈布局。** `MipsPrinter` 为分配寄存器后剩余的虚拟寄存器各保留一个栈槽。它也负责计算局部对象和栈上传递参数的偏移，并展开超出 16 位立即数范围的地址。
+
+### 考试时新增文法
+
+按原流程修改词法、语法、AST、语义检查和 `IRGenerator` 中需要扩展的部分。例如加一种循环时，仍用 `IRBuilder` 创建条件块、循环体和出口，生成正常的分支和回边。只要复用现有 IR 指令，就无需在优化器中登记新语法或标记循环。
+
+- `IRVerifier` 根据分支构造控制流图，用支配树判断定义能否到达每条使用路径。每个值的反向引用集合只检查一次。
+- `MipsLowering` 生成机器指令后，`MipsOptimizer` 折叠常量加减乘，选择立即数或移位指令，合并相邻的复制、比较和分支，去除跳往下一标签的无条件跳转。
+- `LocalRegisterAllocator` 把直线代码段内的临时值分配到 `$t3–$t8`。跨标签、跳转、函数调用或系统调用的值以及寄存器不足时的值仍放在栈上。
+
+直接运行 `.\Compiler.exe` 默认开启后端优化。用 `.\Compiler.exe --no-opt` 可重新生成原始汇编，便于对照排错。两种模式都执行 IR 校验，输出相同的 `llvm_ir.txt`。如果扩展到全新的机器指令，需要检查它的操作数表示、控制流和寄存器占用是否符合上述约定。
 
 在 `code` 目录下用 PowerShell 编译和运行。
 
@@ -160,7 +170,7 @@ g++ -std=c++17 -O2 -I. -Ifront-end Compile.cpp front-end/Lexer.cpp -o Compiler.e
 java -jar ../mars-2026-BUAA.jar --no-copyright --messages-to-stderr mips.txt
 ```
 
-MIPS 回归测试在独立的临时目录中生成并执行汇编，将程序的标准输出与预期结果比较。
+MIPS 回归测试在独立的临时目录中分别执行两种模式的汇编，核对标准输出并打印动态指令数。
 
 ```powershell
 python test-case/mips/run-mips-tests.py --compiler .\Compiler.exe --mars ../mars-2026-BUAA.jar

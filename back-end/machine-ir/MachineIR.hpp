@@ -42,6 +42,16 @@ struct Instruction {
 
 using Statement = std::variant<Label, Instruction>;
 
+// 访存地址也是源操作数，统计和改写虚拟寄存器时必须一起处理。
+template <typename Visitor>
+void visitRegisterOperands(Instruction& instruction, Visitor visit) {
+    if (instruction.destination) visit(*instruction.destination);
+    for (auto& operand : instruction.operands) {
+        if (auto* value = std::get_if<Value>(&operand)) visit(*value);
+        if (auto* memory = std::get_if<Memory>(&operand)) visit(memory->address);
+    }
+}
+
 struct StackObject {
     std::int64_t size;
     std::int64_t alignment;

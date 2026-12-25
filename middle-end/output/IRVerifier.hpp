@@ -79,6 +79,7 @@ private:
     }
 public:
     void verify(const Module& module) const {
+        std::unordered_set<const Value*> checkedUses;
         for (const auto& global : module.getGlobals()) {
             const Type* type = global->getStoredType();
             require(global->getInitialValues().size() == (type->isArray() ? type->getArrayLength() : 1),
@@ -125,12 +126,15 @@ public:
                     for (std::size_t i = 0; i < instruction->getOperandCount(); ++i) {
                         Value* operand = instruction->getOperand(i);
                         require(&operand->getType()->getContext() == &module.getContext(), "Cross-context operand");
-                        std::size_t matchingUses = 0;
-                        for (const Use* use : operand->getUses()) {
-                            require(use->getUser()->getOperand(use->getOperandIndex()) == operand, "Stale use");
-                            if (use->getUser() == instruction.get() && use->getOperandIndex() == i) ++matchingUses;
+                        // 常量、变量地址可能被大量复用。每个值的反向引用只遍历一次。
+                        if (checkedUses.insert(operand).second) {
+                            for (const Use* use : operand->getUses()) {
+                                require(use->get() == operand &&
+                                        use->getUser()->getOperandUse(use->getOperandIndex()) == use,
+                                        "Stale or duplicate use");
+                            }
                         }
-                        require(matchingUses == 1, "Missing or duplicate use");
+                        require(operand->getUses().count(instruction->getOperandUse(i)) == 1, "Missing use");
                         if (auto* argument = dynamic_cast<Argument*>(operand)) {
                             require(argument->getParent() == function.get(), "Cross-function argument");
                         }
@@ -144,7 +148,7 @@ public:
                         const BasicBlock* useBlock = block.get();
                         if (phi && i % 2 == 0) useBlock = static_cast<BasicBlock*>(instruction->getOperand(i + 1));
                         if (!cfg.reachable.count(useBlock)) continue;
-                        require(cfg.dominators[useBlock].count(definition->getParent()) != 0, "Definition does not dominate use");
+                        require(cfg.dominates(definition->getParent(), useBlock), "Definition does not dominate use");
                         if (definition->getParent() == useBlock && !phi) {
                             require(positions.at(definition) < positions.at(instruction.get()), "Use precedes definition");
                         }
