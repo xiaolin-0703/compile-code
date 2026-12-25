@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../../front-end/semantic/SemanticModel.hpp"
 #include <cstdint>
 
@@ -22,7 +23,7 @@ public:
         if (const auto* number = std::get_if<int>(&token.getValue())) return *number;
         if (const auto* character = std::get_if<char>(&token.getValue())) return static_cast<unsigned char>(*character);
         if (token.getType() == TokenType::INTCON) return std::stoll(token.getWord());
-        throw std::logic_error("Literal has no decoded value");
+        throw std::logic_error(COMPILER_DIAG("Literal has no decoded value"));
     }
     static const std::string& stringValue(const Token& token) {
         return std::get<std::string>(token.getValue());
@@ -40,7 +41,7 @@ public:
         if (const auto* node = dynamic_cast<const LValExpr*>(&expr)) {
             const auto& data = values.at(semanticModel.getReference(expr));
             std::int64_t index = node->index ? evaluate(*node->index) : 0;
-            if (index < 0 || static_cast<std::size_t>(index) >= data.size()) throw std::logic_error("Constant array index out of range");
+            if (index < 0 || static_cast<std::size_t>(index) >= data.size()) throw std::logic_error(COMPILER_DIAG("Constant array index out of range"));
             return data[static_cast<std::size_t>(index)];
         }
         if (const auto* node = dynamic_cast<const CastExpr*>(&expr)) return normalize(expr, evaluate(*node->expr));
@@ -51,7 +52,7 @@ public:
                 case TokenType::MINU: return normalize(expr, -operand);
                 case TokenType::BITNOT: return normalize(expr, ~static_cast<std::uint32_t>(operand));
                 case TokenType::NOT: return operand == 0;
-                default: throw std::logic_error("Unsupported constant unary operator");
+                default: throw std::logic_error(COMPILER_DIAG("Unsupported constant unary operator"));
             }
         }
         if (const auto* node = dynamic_cast<const BinaryExpr*>(&expr)) {
@@ -79,7 +80,7 @@ public:
                 }
                 case TokenType::DIV:
                 case TokenType::MOD:
-                    if (right == 0) throw std::logic_error("Division by zero in constant expression");
+                    if (right == 0) throw std::logic_error(COMPILER_DIAG("Division by zero in constant expression"));
                     return normalize(expr, op == TokenType::DIV ? left / right : left % right);
                 case TokenType::LSS: return left < right;
                 case TokenType::LEQ: return left <= right;
@@ -92,7 +93,7 @@ public:
                 default: break;
             }
         }
-        throw std::logic_error("Expression is not a compile-time constant");
+        throw std::logic_error(COMPILER_DIAG("Expression is not a compile-time constant"));
     }
 };
 } // namespace ir

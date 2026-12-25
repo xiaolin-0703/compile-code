@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "ConstEvaluator.hpp"
 #include "../builder/IRBuilder.hpp"
 #include "../../front-end/AST/CompUnit.hpp"
@@ -68,7 +69,7 @@ private:
         if (const auto* expr = std::get_if<ExprPtr>(&init->value)) {
             result.at(0) = context.getInt(element, constants.evaluate(**expr))->getBits();
         } else if (const auto* list = std::get_if<std::vector<ExprPtr>>(&init->value)) {
-            if (list->size() > count) throw std::logic_error("Too many array initializers");
+            if (list->size() > count) throw std::logic_error(COMPILER_DIAG("Too many array initializers"));
             for (std::size_t i = 0; i < list->size(); ++i) {
                 result[i] = context.getInt(element, constants.evaluate(*(*list)[i]))->getBits();
             }
@@ -87,7 +88,7 @@ private:
         SymbolId id = semanticModel.getDeclaration(ident);
         const Type* element = basicType(sourceType);
         std::int64_t length = size == nullptr ? 1 : constants.evaluate(*size);
-        if (length <= 0) throw std::logic_error("Array size must be positive");
+        if (length <= 0) throw std::logic_error(COMPILER_DIAG("Array size must be positive"));
         std::size_t count = static_cast<std::size_t>(length);
         const Type* storedType = size == nullptr ? element : context.getArrayType(element, count);
         Value* address;
@@ -123,7 +124,7 @@ private:
             Value* target = size == nullptr ? address : builder.createGep(address, integer(0));
             builder.createStore(builder.createCast(value, element), target);
         } else if (const auto* list = std::get_if<std::vector<ExprPtr>>(&init->value)) {
-            if (list->size() > count) throw std::logic_error("Too many array initializers");
+            if (list->size() > count) throw std::logic_error(COMPILER_DIAG("Too many array initializers"));
             for (std::size_t i = 0; i < count; ++i) {
                 Value* value = i < list->size() ? emitExpr(*(*list)[i]) : context.getInt(element, 0);
                 Value* target = size == nullptr ? address : builder.createGep(address, integer(i));
@@ -142,7 +143,7 @@ private:
             for (const auto& definition : node->definitions) {
                 emitDefinition(definition.ident, node->type, definition.arraySize.get(), &definition.initValue, true, false);
             }
-        } else throw std::logic_error("Unknown declaration node");
+        } else throw std::logic_error(COMPILER_DIAG("Unknown declaration node"));
     }
 
     // 左值求地址：赋值目标不进行 load，数组元素先通过 GEP 求元素地址。
@@ -189,7 +190,7 @@ private:
                     return builder.createBinary(Opcode::Xor, operand, context.getInt(operand->getType(), -1));
                 case TokenType::NOT:
                     return builder.createCast(builder.createCompare("eq", operand, context.getInt(operand->getType(), 0)), context.getInt32Type());
-                default: throw std::logic_error("Unknown unary operator");
+                default: throw std::logic_error(COMPILER_DIAG("Unknown unary operator"));
             }
         }
         if (const auto* node = dynamic_cast<const BinaryExpr*>(&expr)) {
@@ -246,11 +247,11 @@ private:
                 case TokenType::LEQ: predicate = character ? "ule" : "sle"; break;
                 case TokenType::GRE: predicate = character ? "ugt" : "sgt"; break;
                 case TokenType::GEQ: predicate = character ? "uge" : "sge"; break;
-                default: throw std::logic_error("Unknown binary operator");
+                default: throw std::logic_error(COMPILER_DIAG("Unknown binary operator"));
             }
             return builder.createCast(builder.createCompare(predicate, left, right), context.getInt32Type());
         }
-        throw std::logic_error("Unknown expression node");
+        throw std::logic_error(COMPILER_DIAG("Unknown expression node"));
     }
 
     // 条件翻译返回控制流，而不是先把整棵条件表达式都求值。
@@ -393,7 +394,7 @@ private:
             builder.setBlock(end);
             return;
         }
-        throw std::logic_error("Unknown statement node");
+        throw std::logic_error(COMPILER_DIAG("Unknown statement node"));
     }
 
     // 标量形参先落到 entry 的栈槽；数组形参直接保留传入的元素指针。
@@ -423,7 +424,7 @@ public:
         : context(context), semanticModel(semanticModel), module(context), builder(context), constants(semanticModel) {}
 
     Module& generate(const CompUnit& ast) {
-        if (!module.getFunctions().empty()) throw std::logic_error("Generator can only run once");
+        if (!module.getFunctions().empty()) throw std::logic_error(COMPILER_DIAG("Generator can only run once"));
         addBuiltins();
         for (const auto& declaration : ast.declarations) emitDecl(*declaration);
         // 先登记函数签名，再生成函数体；自递归调用能找到对应 Function 对象。

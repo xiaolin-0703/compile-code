@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../machine-ir/MachineIR.hpp"
 #include "../../middle-end/ir/Instructions.hpp"
 
@@ -24,7 +25,7 @@ class MipsLowering {
         if (type->isArray()) return alignment(type->getElementType());
         if (type->isInteger(1) || type->isInteger(8)) return 1;
         if (type->isInteger(32) || type->isPointer()) return 4;
-        throw std::logic_error("Unsupported MIPS storage type: " + type->toString());
+        throw std::logic_error(COMPILER_DIAG("Unsupported MIPS storage type: " + type->toString()));
     }
 
     static std::int64_t sizeOf(const ir::Type* type) {
@@ -32,13 +33,13 @@ class MipsLowering {
         const auto elementSize = sizeOf(type->getElementType());
         if (elementSize == 0) return 0;
         if (type->getArrayLength() > std::numeric_limits<std::int32_t>::max() / std::uint64_t(elementSize)) {
-            throw std::logic_error("MIPS array exceeds the address range");
+            throw std::logic_error(COMPILER_DIAG("MIPS array exceeds the address range"));
         }
         return static_cast<std::int64_t>(type->getArrayLength()) * elementSize;
     }
 
     static bool isByteAccess(const ir::Type* type) {
-        if (!type->isScalar()) throw std::logic_error("MIPS load/store requires a scalar");
+        if (!type->isScalar()) throw std::logic_error(COMPILER_DIAG("MIPS load/store requires a scalar"));
         return sizeOf(type) == 1;
     }
 
@@ -68,7 +69,7 @@ class MipsLowering {
         }
         const auto found = values.find(value);
         if (found != values.end()) return found->second;
-        throw std::logic_error("Missing MIPS operand");
+        throw std::logic_error(COMPILER_DIAG("Missing MIPS operand"));
     }
 
     VirtualRegister result(const ir::Instruction& instruction) const {
@@ -116,7 +117,7 @@ class MipsLowering {
                 define(opcode == Opcode::SDiv || opcode == Opcode::UDiv ? "mflo" : "mfhi", destination, {});
                 break;
             }
-            default: throw std::logic_error("Expected a binary IR instruction");
+            default: throw std::logic_error(COMPILER_DIAG("Expected a binary IR instruction"));
         }
         // Registers always hold i1/i8 in zero-extended form.
         if (!type->isInteger(32)) define("andi", destination, {Value(destination), mask(type)});
@@ -132,12 +133,12 @@ class MipsLowering {
             return;
         }
         if (predicate.size() != 3 || (predicate[0] != 's' && predicate[0] != 'u')) {
-            throw std::logic_error("Unsupported MIPS comparison: " + predicate);
+            throw std::logic_error(COMPILER_DIAG("Unsupported MIPS comparison: " + predicate));
         }
         const bool isSigned = predicate.front() == 's';
         const auto relation = predicate.substr(1);
         if (relation != "lt" && relation != "le" && relation != "gt" && relation != "ge") {
-            throw std::logic_error("Unsupported MIPS comparison: " + predicate);
+            throw std::logic_error(COMPILER_DIAG("Unsupported MIPS comparison: " + predicate));
         }
         if (isSigned) {
             const auto* type = instruction.getOperand(0)->getType();
@@ -188,7 +189,7 @@ class MipsLowering {
             else if (name == "get_string") syscall = 8;
             else if (name == "put_char") syscall = 11;
             else if (name == "get_char") syscall = 12;
-            else throw std::logic_error("Unknown MIPS runtime function: " + name);
+            else throw std::logic_error(COMPILER_DIAG("Unknown MIPS runtime function: " + name));
 
             const auto done = syscall == 8 ? std::optional<Label>(localLabel()) : std::nullopt;
             if (done) emit("blez", {Value(argumentRegisters[1]), *done});

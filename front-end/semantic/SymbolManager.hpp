@@ -1,3 +1,4 @@
+#include "../../diagnostic.hpp"
 #include "Symbol.hpp"
 #include <memory>
 #include <vector>
@@ -19,7 +20,7 @@ public:
 
     void popScope() {
         if (currentId == 1) {
-            throw std::runtime_error("Scope is already entered");
+            throw std::runtime_error(COMPILER_DIAG("Scope is already entered"));
         }
         currentId = tables[currentId - 1].fatherId;
     }

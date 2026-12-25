@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "Constant.hpp"
 #include "Type.hpp"
 
@@ -24,7 +25,7 @@ private:
 
     void requireLocalType(const Type* type) const {
         if (type == nullptr || &type->getContext() != this) {
-            throw std::invalid_argument("Type must belong to this IRContext");
+            throw std::invalid_argument(COMPILER_DIAG("Type must belong to this IRContext"));
         }
     }
 
@@ -69,14 +70,14 @@ public:
         case 8: return int8Type;
         case 32: return int32Type;
         default:
-            throw std::invalid_argument("Supported integer widths are 1, 8 and 32");
+            throw std::invalid_argument(COMPILER_DIAG("Supported integer widths are 1, 8 and 32"));
         }
     }
 
     const Type* getPointerType(const Type* elementType) {
         requireLocalType(elementType);
         if (!elementType->isStorable() && !elementType->isFunction()) {
-            throw std::invalid_argument("Invalid pointer element type");
+            throw std::invalid_argument(COMPILER_DIAG("Invalid pointer element type"));
         }
         for (const auto& type : types) {
             if (type->isPointer() && type->elementType == elementType) {
@@ -91,7 +92,7 @@ public:
     const Type* getArrayType(const Type* elementType, std::size_t length) {
         requireLocalType(elementType);
         if (!elementType->isStorable()) {
-            throw std::invalid_argument("Array element type must be storable");
+            throw std::invalid_argument(COMPILER_DIAG("Array element type must be storable"));
         }
         for (const auto& type : types) {
             if (type->isArray() && type->elementType == elementType
@@ -110,12 +111,12 @@ public:
         const std::vector<const Type*>& paramTypes) {
         requireLocalType(returnType);
         if (!returnType->isVoid() && !returnType->isScalar()) {
-            throw std::invalid_argument("Unsupported function return type");
+            throw std::invalid_argument(COMPILER_DIAG("Unsupported function return type"));
         }
         for (const Type* paramType : paramTypes) {
             requireLocalType(paramType);
             if (!paramType->isScalar()) {
-                throw std::invalid_argument("Function parameters must be scalar types");
+                throw std::invalid_argument(COMPILER_DIAG("Function parameters must be scalar types"));
             }
         }
         for (const auto& type : types) {
@@ -136,7 +137,7 @@ public:
     ConstantInt* getInt(const Type* type, std::int64_t value) {
         requireLocalType(type);
         if (!type->isInteger()) {
-            throw std::invalid_argument("ConstantInt requires an integer type");
+            throw std::invalid_argument(COMPILER_DIAG("ConstantInt requires an integer type"));
         }
         const unsigned width = type->getBitWidth();
         const std::uint32_t bits = ConstantInt::normalize(width, value);

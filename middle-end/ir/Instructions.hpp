@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "Module.hpp"
 
 namespace ir {
@@ -21,7 +22,7 @@ public:
     StoreInst(Value* value, Value* address)
         : Instruction(address->getType()->getContext().getVoidType(), Opcode::Store) {
         if (value->getType() != address->getType()->getElementType()) {
-            throw std::logic_error("Store type mismatch");
+            throw std::logic_error(COMPILER_DIAG("Store type mismatch"));
         }
         addOperand(value);
         addOperand(address);
@@ -32,7 +33,7 @@ class BinaryInst : public Instruction {
 public:
     BinaryInst(Opcode opcode, Value* left, Value* right) : Instruction(left->getType(), opcode) {
         if (!left->getType()->isInteger() || left->getType() != right->getType()) {
-            throw std::logic_error("Binary operand type mismatch");
+            throw std::logic_error(COMPILER_DIAG("Binary operand type mismatch"));
         }
         addOperand(left);
         addOperand(right);
@@ -47,7 +48,7 @@ public:
         : Instruction(left->getType()->getContext().getInt1Type(), Opcode::ICmp),
           predicate(std::move(predicate)) {
         if (!left->getType()->isInteger() || left->getType() != right->getType()) {
-            throw std::logic_error("Compare operand type mismatch");
+            throw std::logic_error(COMPILER_DIAG("Compare operand type mismatch"));
         }
         addOperand(left);
         addOperand(right);
@@ -59,11 +60,11 @@ class CastInst : public Instruction {
 public:
     CastInst(Opcode opcode, Value* value, const Type* type) : Instruction(type, opcode) {
         if (!value->getType()->isInteger() || !type->isInteger()) {
-            throw std::logic_error("Cast requires integer types");
+            throw std::logic_error(COMPILER_DIAG("Cast requires integer types"));
         }
         if ((opcode == Opcode::ZExt && value->getType()->getBitWidth() >= type->getBitWidth()) ||
             (opcode == Opcode::Trunc && value->getType()->getBitWidth() <= type->getBitWidth())) {
-            throw std::logic_error("Invalid cast width");
+            throw std::logic_error(COMPILER_DIAG("Invalid cast width"));
         }
         addOperand(value);
     }
@@ -76,7 +77,7 @@ public:
               address->getType()->getElementType()->isArray()
                   ? address->getType()->getElementType()->getElementType()
                   : address->getType()->getElementType()), Opcode::GetElementPtr) {
-        if (!index->getType()->isInteger(32)) throw std::logic_error("GEP index must be i32");
+        if (!index->getType()->isInteger(32)) throw std::logic_error(COMPILER_DIAG("GEP index must be i32"));
         addOperand(address);
         addOperand(index);
     }
@@ -87,10 +88,10 @@ public:
     CallInst(Function* function, const std::vector<Value*>& arguments)
         : Instruction(function->getReturnType(), Opcode::Call) {
         const auto& types = function->getType()->getParamTypes();
-        if (types.size() != arguments.size()) throw std::logic_error("Call argument count mismatch");
+        if (types.size() != arguments.size()) throw std::logic_error(COMPILER_DIAG("Call argument count mismatch"));
         addOperand(function);
         for (std::size_t i = 0; i < arguments.size(); ++i) {
-            if (types[i] != arguments[i]->getType()) throw std::logic_error("Call argument type mismatch");
+            if (types[i] != arguments[i]->getType()) throw std::logic_error(COMPILER_DIAG("Call argument type mismatch"));
             addOperand(arguments[i]);
         }
     }
@@ -103,7 +104,7 @@ public:
         : Instruction(target->getType()->getContext().getVoidType(), Opcode::Branch) { addOperand(target); }
     BranchInst(Value* condition, BasicBlock* onTrue, BasicBlock* onFalse)
         : Instruction(condition->getType()->getContext().getVoidType(), Opcode::Branch) {
-        if (!condition->getType()->isInteger(1)) throw std::logic_error("Branch condition must be i1");
+        if (!condition->getType()->isInteger(1)) throw std::logic_error(COMPILER_DIAG("Branch condition must be i1"));
         addOperand(condition);
         addOperand(onTrue);
         addOperand(onFalse);
@@ -123,7 +124,7 @@ class PhiInst : public Instruction {
 public:
     explicit PhiInst(const Type* type) : Instruction(type, Opcode::Phi) {}
     void addIncoming(Value* value, BasicBlock* predecessor) {
-        if (value->getType() != getType()) throw std::logic_error("Phi type mismatch");
+        if (value->getType() != getType()) throw std::logic_error(COMPILER_DIAG("Phi type mismatch"));
         addOperand(value);
         addOperand(predecessor);
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "Use.hpp"
 #include "Value.hpp"
 
@@ -44,7 +45,7 @@ protected: // protected 允许派生的 Instruction 创建操作数，但不向�
 
     void eraseOperand(std::size_t index) {
         if (index >= operands.size()) {
-            throw std::out_of_range("Operand index out of range");
+            throw std::out_of_range(COMPILER_DIAG("Operand index out of range"));
         }
         using Difference = decltype(operands)::difference_type;
         operands.erase(operands.begin() + static_cast<Difference>(index));
@@ -56,10 +57,10 @@ protected: // protected 允许派生的 Instruction 创建操作数，但不向�
 private:
     void validateOperand(Value* value) const {
         if (value == nullptr || value->getType()->isVoid()) {
-            throw std::invalid_argument("Operand must be a non-void Value");
+            throw std::invalid_argument(COMPILER_DIAG("Operand must be a non-void Value"));
         }
         if (&value->getType()->getContext() != &getType()->getContext()) {
-            throw std::invalid_argument("Operand must belong to the same IRContext");
+            throw std::invalid_argument(COMPILER_DIAG("Operand must belong to the same IRContext"));
         }
         // 具体指令还需要检查操作数类型和数量。
     }

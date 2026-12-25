@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../ir/Instructions.hpp"
 #include <ostream>
 #include <unordered_map>
@@ -34,7 +35,7 @@ private:
             case Opcode::UDiv: return "udiv";
             case Opcode::SRem: return "srem";
             case Opcode::URem: return "urem";
-            default: throw std::logic_error("Not a binary instruction");
+            default: throw std::logic_error(COMPILER_DIAG("Not a binary instruction"));
         }
     }
     void printInstruction(const Instruction& instruction, std::ostream& out) const {

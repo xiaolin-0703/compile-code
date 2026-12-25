@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../ir/Instructions.hpp"
 
 namespace ir {
@@ -11,7 +12,7 @@ private:
     // template 让不同指令共用插入逻辑；unique_ptr 转交所有权后，返回非拥有指针。
     template <typename T, typename... Args>
     T* insert(Args&&... args) {
-        if (block == nullptr) throw std::logic_error("No insertion block");
+        if (block == nullptr) throw std::logic_error(COMPILER_DIAG("No insertion block"));
         auto instruction = std::make_unique<T>(std::forward<Args>(args)...);
         T* result = instruction.get();
         block->append(std::move(instruction));

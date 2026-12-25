@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -13,7 +14,7 @@ inline BasicType toBasicType(BType type) {
         case BType::Int: return BasicType::Int;
         case BType::Char: return BasicType::Char;
     }
-    throw std::runtime_error("不是Btype");
+    throw std::runtime_error(COMPILER_DIAG("不是Btype"));
 }
 
 inline BasicType toBasicType(FuncType type) {
@@ -22,7 +23,7 @@ inline BasicType toBasicType(FuncType type) {
         case FuncType::Char: return BasicType::Char;
         case FuncType::Void: return BasicType::Void;
     }
-    throw std::invalid_argument("Unknown FuncType");
+    throw std::invalid_argument(COMPILER_DIAG("Unknown FuncType"));
 }
 
 enum class SymbolKind {
@@ -104,7 +105,7 @@ public:
             return name + "Func";
         }
         if (type == BasicType::Void) {
-            throw std::logic_error("Variables and arrays cannot have void type");
+            throw std::logic_error(COMPILER_DIAG("Variables and arrays cannot have void type"));
         }
         if (isConst) {
             name = "Const" + name;

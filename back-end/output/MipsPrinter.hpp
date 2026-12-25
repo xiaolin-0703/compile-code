@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../machine-ir/MachineIR.hpp"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ class MipsPrinter {
             returnAddress = virtualBase + 4 * std::int64_t(function.virtualRegisters);
             size = align(returnAddress + (!isMain && function.savesReturnAddress ? 4 : 0), 8);
             if (size > std::numeric_limits<std::int32_t>::max()) {
-                throw std::logic_error("MIPS stack frame exceeds the address range");
+                throw std::logic_error(COMPILER_DIAG("MIPS stack frame exceeds the address range"));
             }
         }
 
@@ -43,7 +44,7 @@ class MipsPrinter {
                 case StackArea::Incoming: return size + 4 * std::int64_t(address.index);
                 case StackArea::Outgoing: return 4 * std::int64_t(address.index);
             }
-            throw std::logic_error("Unknown MIPS stack area");
+            throw std::logic_error(COMPILER_DIAG("Unknown MIPS stack area"));
         }
     };
 

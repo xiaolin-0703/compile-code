@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "../ir/Instructions.hpp"
 #include <algorithm>
 #include <unordered_map>
@@ -32,7 +33,7 @@ public:
             if (branch == nullptr) continue;
             for (std::size_t i = branch->isConditional() ? 1 : 0; i < branch->getOperandCount(); ++i) {
                 auto* target = dynamic_cast<const BasicBlock*>(branch->getOperand(i));
-                if (target == nullptr || target->getParent() != &function) throw std::logic_error("Invalid branch target");
+                if (target == nullptr || target->getParent() != &function) throw std::logic_error(COMPILER_DIAG("Invalid branch target"));
                 auto& next = successors[block.get()];
                 if (std::find(next.begin(), next.end(), target) != next.end()) continue;
                 next.push_back(target);

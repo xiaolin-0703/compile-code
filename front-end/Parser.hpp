@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../diagnostic.hpp"
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -79,7 +80,7 @@ class Parser {
             message << "line " << current().getLineNum()
                     << ": expected " << tokenTypeToString(expectedType)
                     << ", got " << tokenTypeToString(current().getType());
-            throw std::runtime_error(message.str());
+            throw std::runtime_error(COMPILER_DIAG(message.str()));
         }
 
         Token& peek(std::size_t offset = 1) {
@@ -144,11 +145,11 @@ class Parser {
                 functions.push_back(parseFuncDef());
             }
             if (!isMainFunctionStart()) {
-                throw std::runtime_error("missing main function");
+                throw std::runtime_error(COMPILER_DIAG("missing main function"));
             }
             mainFunction = parseMainFuncDef();
             if (!check(TokenType::END_OF_FILE)) {
-                throw std::runtime_error("unexpected token after main function");
+                throw std::runtime_error(COMPILER_DIAG("unexpected token after main function"));
             }
             mark("CompUnit");
             return CompUnit(std::move(declarations), std::move(functions), std::move(mainFunction));
@@ -161,7 +162,7 @@ class Parser {
             //函数定义 FuncDef → FuncType Ident '(' [FuncFParams] ')' Block
             FuncType funType = parseFunType();
             if (!check(TokenType::IDENFR)) {
-                throw std::runtime_error("不是ident!!");
+                throw std::runtime_error(COMPILER_DIAG("不是ident!!"));
             }
             Ident ident = parseIdent();
             std::vector<FuncParam> func_params;
@@ -225,7 +226,7 @@ class Parser {
 
         Ident parseIdent() {
             if (!check(TokenType::IDENFR)) {
-                throw std::runtime_error("Expected identifier for function definition.");
+                throw std::runtime_error(COMPILER_DIAG("Expected identifier for function definition."));
             }
             Ident ident(current());
             next();
@@ -241,7 +242,7 @@ class Parser {
             } else if (match(TokenType::VOIDTK)) {
                 result = FuncType::Void;
             } else {
-                throw std::runtime_error("不是FunType！！");
+                throw std::runtime_error(COMPILER_DIAG("不是FunType！！"));
             }
             mark("FuncType");
             return result;
@@ -273,7 +274,7 @@ class Parser {
         //常量定义
         ConstDef parseConstDef() {
             if (!check(TokenType::IDENFR)) {
-                throw std::runtime_error("Expected identifier for constant definition.");
+                throw std::runtime_error(COMPILER_DIAG("Expected identifier for constant definition."));
             }
             Ident ident(current());
             next(); // 消费标识符 token
@@ -351,7 +352,7 @@ class Parser {
                 next();
                 return BType::Char;
             } else { 
-                throw std::runtime_error("不是Btype！！");// 处理错误情况，返回默认类型或抛出异常
+                throw std::runtime_error(COMPILER_DIAG("不是Btype！！"));// 处理错误情况，返回默认类型或抛出异常
                 return BType::Int; // 默认返回 Int 类型
             }
         }
@@ -381,7 +382,7 @@ class Parser {
             //变量定义 VarDef → Ident [ '[' ConstExp ']' ] | Ident [ '[' ConstExp ']' ]
            // '=' InitVal // 包含普通常量、⼀维数组定义
             if (!check(TokenType::IDENFR)) {
-                throw std::runtime_error("Expected identifier for variable definition.");
+                throw std::runtime_error(COMPILER_DIAG("Expected identifier for variable definition."));
             }
 
             Ident ident(current());
@@ -543,13 +544,13 @@ class Parser {
         StmtPtr parsePrintfStmt() {
             // 'printf' '(' StringConst { ',' Exp } ')' ';'
             if (!check(TokenType::PRINTFTK)) {
-                throw std::runtime_error("不是Printf!!!");
+                throw std::runtime_error(COMPILER_DIAG("不是Printf!!!"));
             }
             Token printfToken = current();
             next();
             expect(TokenType::LPARENT);
             if (!check(TokenType::STRCON)) {
-                throw std::runtime_error("Expected string constant after 'printf('.");
+                throw std::runtime_error(COMPILER_DIAG("Expected string constant after 'printf('."));
             }
             Token strConst = current();
             next();
@@ -567,7 +568,7 @@ class Parser {
         StmtPtr parseReturnStmt() {
             // | 'return' [Exp] ';'
             if (!check(TokenType::RETURNTK)) {
-                throw std::runtime_error("不是Return!!");
+                throw std::runtime_error(COMPILER_DIAG("不是Return!!"));
             }
             Token returnToken = current();
             next();
@@ -582,7 +583,7 @@ class Parser {
         StmtPtr parseContinueStmt() {
            // 'continue' ';'
             if (!check(TokenType::CONTINUETK)) {
-                throw std::runtime_error("不是Continue!!");
+                throw std::runtime_error(COMPILER_DIAG("不是Continue!!"));
             }
             Token token = current();
             next();
@@ -593,7 +594,7 @@ class Parser {
         StmtPtr parseBreakStmt() {
             //'break' ';'
             if (!check(TokenType::BREAKTK)) {
-                throw std::runtime_error("不是Break!!!");
+                throw std::runtime_error(COMPILER_DIAG("不是Break!!!"));
             }
             Token token = current();
             next();
@@ -625,9 +626,7 @@ class Parser {
                 next();
                 if (!check(TokenType::INTCON) &&
                 !check(TokenType::CHARCON)) {
-                    throw std::runtime_error(
-                        "Expected number after 'case'."
-                    );
+                    throw std::runtime_error(COMPILER_DIAG("Expected number after 'case'."));
                 }
                 value = current();
                 next();
@@ -639,7 +638,7 @@ class Parser {
                  value = std::nullopt;
                  expect(TokenType::COLON);
              } else {
-                 throw std::runtime_error("不是caseStmt!!");
+                 throw std::runtime_error(COMPILER_DIAG("不是caseStmt!!"));
              }
             std::vector<StmtPtr> statements;
             while (!check(TokenType::CASETK) &&
@@ -870,7 +869,7 @@ class Parser {
                 mark("UnaryOp");
                 ExprPtr expr = parseUnaryExp();
                 if (!expr) {
-                    throw std::runtime_error("Expected expression after unary operator.");
+                    throw std::runtime_error(COMPILER_DIAG("Expected expression after unary operator."));
                 }
                 result = std::make_unique<UnaryExpr>(std::move(op), std::move(expr));
             } else if (check(TokenType::IDENFR) && peek().getType() == TokenType::LPARENT) {
@@ -891,7 +890,7 @@ class Parser {
             Ident functionName = Ident(current());
             next();
             if (!match(TokenType::LPARENT)) {
-                throw std::runtime_error("Expected '(' after function name.");
+                throw std::runtime_error(COMPILER_DIAG("Expected '(' after function name."));
             }
             std::vector<ExprPtr> arguments;
             if (canStartExpression()) {
@@ -909,7 +908,7 @@ class Parser {
         //解析类型转换表达式
         ExprPtr parseCastExpr() {
             if (!match(TokenType::LPARENT)) {
-                throw std::runtime_error("缺少左括号！！");
+                throw std::runtime_error(COMPILER_DIAG("缺少左括号！！"));
             }
             BType targetType;
             if (match(TokenType::INTTK)) {
@@ -917,7 +916,7 @@ class Parser {
             } else if(match(TokenType::CHARTK)) {
                 targetType = BType::Char;
             } else {
-                throw std::runtime_error("不是BType");
+                throw std::runtime_error(COMPILER_DIAG("不是BType"));
             }
             expect(TokenType::RPARENT);
             ExprPtr operand = parseUnaryExp();
@@ -955,7 +954,7 @@ class Parser {
                 mark("PrimaryExp");
                 return result;
             }
-            throw std::runtime_error("不是primaryExp");
+            throw std::runtime_error(COMPILER_DIAG("不是primaryExp"));
             return nullptr;
         }
 
@@ -966,7 +965,7 @@ class Parser {
         }
         LValExprPtr parseLVal() {
             if (!check(TokenType::IDENFR)) {
-                throw std::runtime_error("不是Lval！！");
+                throw std::runtime_error(COMPILER_DIAG("不是Lval！！"));
             }
 
             Ident ident(current());

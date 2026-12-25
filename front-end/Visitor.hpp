@@ -1,4 +1,5 @@
 #pragma once
+#include "../diagnostic.hpp"
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
@@ -219,7 +220,7 @@ private:
                      return ;
               }
 
-              throw std::runtime_error("不是Stmt!!");
+              throw std::runtime_error(COMPILER_DIAG("不是Stmt!!"));
        }
 
        void visitSwitchStmt(const SwitchStmt& switch_stmt) {
@@ -489,7 +490,7 @@ private:
               if (const auto* cast = dynamic_cast<const CastExpr*>(&expr)) {
                      return visitCastExpr(*cast);
               }
-              throw std::runtime_error("不是一个表达式！！");
+              throw std::runtime_error(COMPILER_DIAG("不是一个表达式！！"));
               return {ExprType::Error,0};
               };
               ExprInfo info = analyzeExpression();

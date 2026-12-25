@@ -16,7 +16,7 @@
 #include "back-end/optimize/MipsOptimizer.hpp"
 #include "back-end/output/MipsPrinter.hpp"
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     bool optimizeMips = true;
     bool bitwiseAndOr = false;
     for (int i = 1; i < argc; ++i) {
@@ -131,4 +131,7 @@ int main(int argc, char* argv[]) {
     }
 
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
 }

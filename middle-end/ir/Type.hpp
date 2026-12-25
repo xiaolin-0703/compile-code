@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -59,35 +60,35 @@ namespace ir {
 
         unsigned getBitWidth() const {
             if (!isInteger()) {
-                throw std::logic_error("getBitWidth requires an integer type");
+                throw std::logic_error(COMPILER_DIAG("getBitWidth requires an integer type"));
             }
             return bitWidth;
         }
 
         const Type* getElementType() const {
             if (!isPointer() && !isArray()) {
-                throw std::logic_error("getElementType requires a pointer or array type");
+                throw std::logic_error(COMPILER_DIAG("getElementType requires a pointer or array type"));
             }
             return elementType;
         }
 
         std::size_t getArrayLength() const {
             if (!isArray()) {
-                throw std::logic_error("getArrayLength requires an array type");
+                throw std::logic_error(COMPILER_DIAG("getArrayLength requires an array type"));
             }
             return arrayLength;
         }
 
         const Type* getReturnType() const {
             if (!isFunction()) {
-                throw std::logic_error("getReturnType requires a function type");
+                throw std::logic_error(COMPILER_DIAG("getReturnType requires a function type"));
             }
             return returnType;
         }
 
         const std::vector<const Type*>& getParamTypes() const {
             if (!isFunction()) {
-                throw std::logic_error("getParamTypes requires a function type");
+                throw std::logic_error(COMPILER_DIAG("getParamTypes requires a function type"));
             }
             return paramTypes;
         }
@@ -115,7 +116,7 @@ namespace ir {
                 case TypeKind::Label:
                     return "label";
             }
-            throw std::logic_error("Unknown IR type");
+            throw std::logic_error(COMPILER_DIAG("Unknown IR type"));
         }
 
 

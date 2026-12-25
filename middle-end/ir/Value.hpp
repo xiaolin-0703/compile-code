@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "Type.hpp"
 
 #include <cassert>
@@ -43,7 +44,7 @@ protected:
     explicit Value(const Type* type, std::string name = {})
         : type(type), name(std::move(name)) {
         if (type == nullptr) {
-            throw std::invalid_argument("Value requires a non-null type");
+            throw std::invalid_argument(COMPILER_DIAG("Value requires a non-null type"));
         }
     }
 
@@ -95,7 +96,7 @@ private:
 // 类外的头文件实现显式 inline，支持多个翻译单元同时包含。
 inline void Value::replaceAllUsesWith(Value* replacement) {
     if (replacement == nullptr || replacement->getType() != type) {
-        throw std::invalid_argument("Replacement must have the same IR type");
+        throw std::invalid_argument(COMPILER_DIAG("Replacement must have the same IR type"));
     }
     if (replacement == this) return;
 

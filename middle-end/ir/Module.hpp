@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../diagnostic.hpp"
 #include "IRContext.hpp"
 #include "Instruction.hpp"
 #include <algorithm>
@@ -33,24 +34,24 @@ public:
         return instructions.back().get();
     }
     Instruction* append(std::unique_ptr<Instruction> instruction) {
-        if (getTerminator() != nullptr) throw std::logic_error("Cannot append after terminator");
+        if (getTerminator() != nullptr) throw std::logic_error(COMPILER_DIAG("Cannot append after terminator"));
         instruction->setParent(this);
         Instruction* result = instruction.get();
         instructions.push_back(std::move(instruction));
         return result;
     }
     Instruction* prependAlloca(std::unique_ptr<Instruction> instruction) {
-        if (instruction->getOpcode() != Opcode::Alloca) throw std::logic_error("Expected alloca");
+        if (instruction->getOpcode() != Opcode::Alloca) throw std::logic_error(COMPILER_DIAG("Expected alloca"));
         instruction->setParent(this);
         Instruction* result = instruction.get();
         instructions.insert(instructions.begin(), std::move(instruction));
         return result;
     }
     void erase(Instruction* instruction) {
-        if (!instruction->useEmpty()) throw std::logic_error("Instruction is still used");
+        if (!instruction->useEmpty()) throw std::logic_error(COMPILER_DIAG("Instruction is still used"));
         auto position = std::find_if(instructions.begin(), instructions.end(),
             [&](const auto& item) { return item.get() == instruction; });
-        if (position == instructions.end()) throw std::logic_error("Instruction not in block");
+        if (position == instructions.end()) throw std::logic_error(COMPILER_DIAG("Instruction not in block"));
         instructions.erase(position);
     }
     void dropAllReferences() {
@@ -126,7 +127,7 @@ public:
         if (found != names.end()) {
             auto* function = dynamic_cast<Function*>(found->second);
             if (function == nullptr || function->getType() != type) {
-                throw std::logic_error("Conflicting function: " + name);
+                throw std::logic_error(COMPILER_DIAG("Conflicting function: " + name));
             }
             return function;
         }
@@ -138,12 +139,12 @@ public:
     }
     Function* getFunction(const std::string& name) const {
         auto found = names.find(name);
-        if (found == names.end()) throw std::logic_error("Unknown function: " + name);
+        if (found == names.end()) throw std::logic_error(COMPILER_DIAG("Unknown function: " + name));
         return dynamic_cast<Function*>(found->second);
     }
     GlobalVariable* addGlobal(const std::string& name, const Type* type, bool constant,
                               std::vector<std::uint32_t> initialValues) {
-        if (names.count(name)) throw std::logic_error("Duplicate IR global: " + name);
+        if (names.count(name)) throw std::logic_error(COMPILER_DIAG("Duplicate IR global: " + name));
         auto global = std::make_unique<GlobalVariable>(context, type, name, constant,
                                                        std::move(initialValues));
         GlobalVariable* result = global.get();

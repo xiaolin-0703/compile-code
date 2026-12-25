@@ -10,6 +10,7 @@
 #include <memory>
 #include <stdexcept>
 #include <sstream>
+#include <string>
 
 namespace {
 
@@ -18,11 +19,11 @@ void check(bool condition, const char* message) {
 }
 
 template <typename Exception, typename Action>
-void expectException(Action action, const char* message) {
+std::string expectException(Action action, const char* message) {
     try {
         action();
-    } catch (const Exception&) {
-        return;
+    } catch (const Exception& error) {
+        return error.what();
     }
     throw std::runtime_error(message);
 }
@@ -186,7 +187,11 @@ void testStructuredIRAndVerifier() {
     ir::Function* other = invalid.addFunction("invalid", context.getInt32Type(), {});
     builder.setBlock(other->createBlock());
     builder.createReturn();
-    expectException<std::logic_error>([&] { ir::IRVerifier().verify(invalid); }, "Verifier must reject missing return values");
+    const auto message = expectException<std::logic_error>(
+        [&] { ir::IRVerifier().verify(invalid); }, "Verifier must reject missing return values");
+    check(message.find("IRVerifier.hpp:") != std::string::npos &&
+          message.find("Return type mismatch") != std::string::npos &&
+          message.find("verify") != std::string::npos, "Return diagnostic must identify verify");
 }
 
 void testPhiAndDominance() {
@@ -213,7 +218,11 @@ void testPhiAndDominance() {
     builder.createReturn(phi);
     ir::IRVerifier().verify(module);
     phi->setOperand(0, context.getInt(context.getInt8Type(), 1));
-    expectException<std::logic_error>([&] { ir::IRVerifier().verify(module); }, "Verifier must check phi types");
+    const auto message = expectException<std::logic_error>(
+        [&] { ir::IRVerifier().verify(module); }, "Verifier must check phi types");
+    check(message.find("IRVerifier.hpp:") != std::string::npos &&
+          message.find("Invalid phi incoming type") != std::string::npos &&
+          message.find("verifyTypes") != std::string::npos, "Phi diagnostic must identify verifyTypes");
     phi->setOperand(0, value);
     // 返回值直接使用只在 left 定义的值，right 路径上没有定义，应当拒绝。
     end->getTerminator()->setOperand(0, value);
