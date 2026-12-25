@@ -100,6 +100,12 @@ class MipsLowering {
             case Opcode::Add: define("addu", destination, {left, right}); break;
             case Opcode::Sub: define("subu", destination, {left, right}); break;
             case Opcode::Mul: define("mul", destination, {left, right}); break;
+            case Opcode::Shl:  define("sllv", destination, {left, right}); break;
+            case Opcode::AShr: define("srav", destination, {left, right}); break;
+            case Opcode::LShr: define("srlv", destination, {left, right}); break;
+            case Opcode::And:  define("and", destination, {left, right}); break;
+            case Opcode::Or:   define("or", destination, {left, right}); break;
+            case Opcode::Xor:  define("xor", destination, {left, right}); break;
             case Opcode::SDiv: case Opcode::SRem: case Opcode::UDiv: case Opcode::URem: {
                 const bool isSigned = opcode == Opcode::SDiv || opcode == Opcode::SRem;
                 if (isSigned) {
@@ -255,6 +261,8 @@ class MipsLowering {
                 break;
             }
             case Opcode::Add: case Opcode::Sub: case Opcode::Mul:
+            case Opcode::Shl: case Opcode::AShr: case Opcode::LShr:
+            case Opcode::And: case Opcode::Xor: case Opcode::Or:
             case Opcode::SDiv: case Opcode::UDiv: case Opcode::SRem: case Opcode::URem:
                 lowerBinary(instruction);
                 break;

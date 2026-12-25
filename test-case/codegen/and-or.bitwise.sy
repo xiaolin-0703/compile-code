@@ -1,0 +1,19 @@
+const int FLAGS = 8 | 6 ^ 3 & 1;
+int calls = 0;
+int tick() {
+    calls = calls + 1;
+    return 1;
+}
+
+int main() {
+    int a = 6, b = 3;
+    char c = (char)240;
+    printf("%d %d %d %d\n", a & b, a | b, FLAGS, 8 | a ^ b & 1);
+    printf("%d %d\n", (int)(c & (char)15), (int)(c | (char)1));
+    if (0 && tick()) ;
+    if (1 || tick()) ;
+    if (0 & tick()) ;
+    if (1 | tick()) ;
+    printf("%d\n", calls);
+    return 0;
+}

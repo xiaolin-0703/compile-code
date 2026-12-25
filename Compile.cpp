@@ -17,10 +17,16 @@
 #include "back-end/output/MipsPrinter.hpp"
 
 int main(int argc, char* argv[]) {
-    const bool optimizeMips = argc == 1;
-    if (!optimizeMips && (argc != 2 || std::string_view(argv[1]) != "--no-opt")) {
-        std::cerr << "用法：Compiler [--no-opt]\n";
-        return 1;
+    bool optimizeMips = true;
+    bool bitwiseAndOr = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view option = argv[i];
+        if (option == "--no-opt") optimizeMips = false;
+        else if (option == "--bitwise") bitwiseAndOr = true;
+        else {
+            std::cerr << "用法：Compiler [--no-opt] [--bitwise]\n";
+            return 1;
+        }
     }
 
     // 即使读取源文件或前端处理失败，也不会遗留上次生成的目标代码。
@@ -36,7 +42,7 @@ int main(int argc, char* argv[]) {
     buffer << inputFile.rdbuf();
     std::string sourceCode = buffer.str();
     inputFile.close();
-    Lexer lexer(sourceCode);
+    Lexer lexer(sourceCode, bitwiseAndOr);
     const std::vector<Token>& tokens = lexer.getTokens();
     Parser parser(tokens);
     CompUnit ast = parser.parse();

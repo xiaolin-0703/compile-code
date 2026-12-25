@@ -185,6 +185,8 @@ private:
             switch (node->op.getType()) {
                 case TokenType::PLUS: return operand;
                 case TokenType::MINU: return builder.createBinary(Opcode::Sub, context.getInt(operand->getType(), 0), operand);
+                case TokenType::BITNOT:
+                    return builder.createBinary(Opcode::Xor, operand, context.getInt(operand->getType(), -1));
                 case TokenType::NOT:
                     return builder.createCast(builder.createCompare("eq", operand, context.getInt(operand->getType(), 0)), context.getInt32Type());
                 default: throw std::logic_error("Unknown unary operator");
@@ -214,6 +216,24 @@ private:
                 case TokenType::PLUS: return builder.createBinary(Opcode::Add, left, right);
                 case TokenType::MINU: return builder.createBinary(Opcode::Sub, left, right);
                 case TokenType::MULT: return builder.createBinary(Opcode::Mul, left, right);
+                case TokenType::BITAND: return builder.createBinary(Opcode::And, left, right);
+                case TokenType::XOR: return builder.createBinary(Opcode::Xor, left, right);
+                case TokenType::BITOR: return builder.createBinary(Opcode::Or, left, right);
+                case TokenType::SHL:
+                case TokenType::SHR: {
+                    // i8 / i32 分别只取移位量的低 3 / 5 位，与常量求值保持一致。
+                    const Type* type = left->getType();
+                    right = builder.createCast(right, type);
+                    const auto mask = type->getBitWidth() - 1;
+                    if (auto* n = dynamic_cast<ConstantInt*>(right)) {
+                        right = context.getInt(type, n->getBits() & mask);
+                    } else {
+                        right = builder.createBinary(Opcode::And, right, context.getInt(type, mask));
+                    }
+                    Opcode shift = op == TokenType::SHL ? Opcode::Shl
+                                   : (character ? Opcode::LShr : Opcode::AShr);
+                    return builder.createBinary(shift, left, right);
+                }
                 case TokenType::DIV: return builder.createBinary(character ? Opcode::UDiv : Opcode::SDiv, left, right);
                 case TokenType::MOD: return builder.createBinary(character ? Opcode::URem : Opcode::SRem, left, right);
                 default: break;

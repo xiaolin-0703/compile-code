@@ -28,6 +28,8 @@ private:
                     && operandType(0) == operandType(1)->getElementType(), "Invalid store");
                 break;
             case Opcode::Add: case Opcode::Sub: case Opcode::Mul:
+            case Opcode::Shl: case Opcode::AShr: case Opcode::LShr:
+            case Opcode::And: case Opcode::Xor: case Opcode::Or:
             case Opcode::SDiv: case Opcode::UDiv: case Opcode::SRem: case Opcode::URem:
                 require(count == 2 && type->isInteger() && operandType(0) == type && operandType(1) == type,
                         "Invalid binary instruction");

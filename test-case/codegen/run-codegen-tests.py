@@ -59,17 +59,17 @@ class Runtime:
                   lambda address: self.output.extend(ctypes.string_at(address)))
 
 
-def compile_source(compiler, folder, source):
+def compile_source(compiler, folder, source, *options):
     (folder / "testfile.txt").write_text(source, encoding="utf-8")
-    result = subprocess.run([str(compiler)], cwd=folder, capture_output=True, timeout=20)
+    result = subprocess.run([str(compiler), *options], cwd=folder, capture_output=True, timeout=20)
     if result.returncode:
         raise AssertionError(result.stderr.decode("utf-8", errors="replace"))
     return (folder / "error.txt").read_text(), (folder / "llvm_ir.txt").read_text()
 
 
-def run_case(compiler, source, input_data, expected, runtime_text):
+def run_case(compiler, source, input_data, expected, runtime_text, *options):
     with tempfile.TemporaryDirectory(prefix="compiler-codegen-") as temporary:
-        errors, text = compile_source(compiler, Path(temporary), source)
+        errors, text = compile_source(compiler, Path(temporary), source, *options)
         assert not errors, "Unexpected front-end errors: " + errors
         module = llvm.parse_assembly(text)
         module.verify()
@@ -105,10 +105,11 @@ def main():
     sources = sorted(folder.glob("*.sy"))
     for source_file in sources:
         input_file = source_file.with_suffix(".in")
+        options = ["--bitwise"] if source_file.name.endswith(".bitwise.sy") else []
         try:
             run_case(compiler, source_file.read_text(encoding="utf-8"),
                      input_file.read_bytes() if input_file.exists() else b"",
-                     source_file.with_suffix(".out").read_bytes(), runtime_text)
+                     source_file.with_suffix(".out").read_bytes(), runtime_text, *options)
         except Exception as error:
             raise AssertionError(f"{source_file.stem}: {error}") from error
         print("PASS", source_file.stem)
@@ -119,6 +120,8 @@ def main():
         assert not errors and text
         errors, text = compile_source(compiler, directory, "int main(){missing=1;return 0;}")
         assert " c" in errors and text == "", "Stale IR must be cleared on front-end errors"
+        errors, text = compile_source(compiler, directory, "int main(){int x = 6 & 3;\nreturn x | 1;}")
+        assert errors.splitlines() == ["1 a", "2 a"] and not text, "Expected single & and | errors"
     print(f"PASS {len(sources)} execution cases + stale-output check")
     for source_file in sorted(folder.parent.glob("parser-*.sy")):
         with tempfile.TemporaryDirectory(prefix="compiler-frontend-") as temporary:

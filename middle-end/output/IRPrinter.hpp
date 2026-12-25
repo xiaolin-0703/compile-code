@@ -24,6 +24,12 @@ private:
             case Opcode::Add: return "add";
             case Opcode::Sub: return "sub";
             case Opcode::Mul: return "mul";
+            case Opcode::Shl: return "shl";
+            case Opcode::AShr: return "ashr";
+            case Opcode::LShr: return "lshr";
+            case Opcode::And: return "and";
+            case Opcode::Or: return "or";
+            case Opcode::Xor: return "xor";
             case Opcode::SDiv: return "sdiv";
             case Opcode::UDiv: return "udiv";
             case Opcode::SRem: return "srem";
@@ -46,6 +52,8 @@ private:
                 out << "store " << typed(operand(0)) << ", " << typed(operand(1));
                 break;
             case Opcode::Add: case Opcode::Sub: case Opcode::Mul:
+            case Opcode::Shl: case Opcode::AShr: case Opcode::LShr:
+            case Opcode::And: case Opcode::Xor: case Opcode::Or:
             case Opcode::SDiv: case Opcode::UDiv: case Opcode::SRem: case Opcode::URem:
                 out << binaryName(instruction.getOpcode()) << ' ' << typed(operand(0))
                     << ", " << reference(operand(1));
