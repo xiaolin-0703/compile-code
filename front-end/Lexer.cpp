@@ -32,10 +32,6 @@ const std::unordered_map<std::string, TokenType> lexemeToTokenType = {
     {"*", TokenType::MULT},
     {"/", TokenType::DIV},
     {"%", TokenType::MOD},
-    {"<<", TokenType::SHL},
-    {">>", TokenType::SHR},
-    {"^", TokenType::XOR},
-    {"~", TokenType::BITNOT},
     {"=", TokenType::ASSIGN},
     {";", TokenType::SEMICN},
     {",", TokenType::COMMA},
@@ -52,8 +48,8 @@ const std::unordered_map<std::string, TokenType> lexemeToTokenType = {
     {"switch", TokenType::SWITCHTK},
     {"case", TokenType::CASETK},
     {"static", TokenType::STATICTK},
-    {"&", TokenType::BITAND},
-    {"|", TokenType::BITOR},
+    {"&", TokenType::AND},
+    {"|", TokenType::OR},
 };
 
 bool isSpace(char c) {
@@ -119,8 +115,8 @@ std::string decodeStringLiteral(const std::string& word) {
 
 }  
 
-Lexer::Lexer(const std::string& code, bool bitwiseAndOr)
-    : sourceCode(code), currentIndex(0), lineNum(1), length(code.length()), bitwiseAndOr(bitwiseAndOr) {
+Lexer::Lexer(const std::string& code)
+    : sourceCode(code), currentIndex(0), lineNum(1), length(code.length()) {
     startLexing();
 }
 
@@ -143,12 +139,6 @@ const std::vector<Token>& Lexer::getTokens() const {
 }
 
 void Lexer::addToken(const std::string& word, int tokenLineNum) {
-    // 课程模式将单个 & 和 | 记为 a 类错误，再按相应逻辑运算符恢复。
-    if (!bitwiseAndOr && (word == "&" || word == "|")) {
-        errors.emplace_back(tokenLineNum, 'a');
-        tokens.emplace_back(word, word == "&" ? TokenType::AND : TokenType::OR, tokenLineNum);
-        return;
-    }
     const auto it = lexemeToTokenType.find(word);
     if (it != lexemeToTokenType.end()) {
         tokens.emplace_back(word, it->second, tokenLineNum);
@@ -209,6 +199,26 @@ std::string Lexer::getNextWord() {
             }
             ++currentIndex;
             continue;
+        }
+
+        if (currentChar == '&') {
+            if (currentIndex + 1 < length && sourceCode[currentIndex + 1] == '&') {
+                currentIndex += 2;
+                return "&&";
+            }
+            errors.emplace_back(lineNum, 'a');
+            ++currentIndex;
+            return "&";
+        }
+
+        if (currentChar == '|') {
+            if (currentIndex + 1 < length && sourceCode[currentIndex + 1] == '|') {
+                currentIndex += 2;
+                return "||";
+            }
+            errors.emplace_back(lineNum, 'a');
+            ++currentIndex;
+            return "|";
         }
 
         if (isAlpha(currentChar) || currentChar == '_') {

@@ -8,7 +8,6 @@ class BasicBlock;
 // enum class 是有作用域的枚举，使用时写 Opcode::Add，避免名字冲突。
 enum class Opcode {
     Alloca, Load, Store, Add, Sub, Mul, SDiv, UDiv, SRem, URem,
-    Shl, AShr, LShr, And, Xor, Or,
     ICmp, ZExt, Trunc, GetElementPtr, Call, Branch, Return, Phi
 };
 

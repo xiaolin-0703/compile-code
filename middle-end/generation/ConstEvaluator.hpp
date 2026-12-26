@@ -50,7 +50,6 @@ public:
             switch (node->op.getType()) {
                 case TokenType::PLUS: return normalize(expr, operand);
                 case TokenType::MINU: return normalize(expr, -operand);
-                case TokenType::BITNOT: return normalize(expr, ~static_cast<std::uint32_t>(operand));
                 case TokenType::NOT: return operand == 0;
                 default: throw std::logic_error(COMPILER_DIAG("Unsupported constant unary operator"));
             }
@@ -65,19 +64,6 @@ public:
                 case TokenType::PLUS: return normalize(expr, left + right);
                 case TokenType::MINU: return normalize(expr, left - right);
                 case TokenType::MULT: return normalize(expr, left * right);
-                case TokenType::BITAND: return normalize(expr, left & right);
-                case TokenType::XOR: return normalize(expr, left ^ right);
-                case TokenType::BITOR: return normalize(expr, left | right);
-                case TokenType::SHL:
-                case TokenType::SHR: {
-                    unsigned width = semanticModel.getType(expr) == ExprType::Char ? 8u : 32u;
-                    unsigned n = static_cast<std::uint32_t>(right) % width;
-                    if (op == TokenType::SHL) {
-                        return normalize(expr, static_cast<std::uint32_t>(left) << n);
-                    }
-                    // 负数用非负数的右移实现符号扩展，避免依赖 C++17 对负数右移的实现。
-                    return normalize(expr, left < 0 ? -1 - ((-1 - left) >> n) : left >> n);
-                }
                 case TokenType::DIV:
                 case TokenType::MOD:
                     if (right == 0) throw std::logic_error(COMPILER_DIAG("Division by zero in constant expression"));

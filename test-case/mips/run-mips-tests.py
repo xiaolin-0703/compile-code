@@ -44,9 +44,8 @@ def main():
             input_data = infile.read_bytes() if infile.exists() else b""
             expected = case.with_suffix(".out").read_bytes().replace(b"\r\n", b"\n")
             counts = []
-            flags = ["--bitwise"] if case.name.endswith(".bitwise.sy") else []
             for options in [("--no-opt",), ()]:
-                errors = compile_source(compiler, workdir, case, *options, *flags)
+                errors = compile_source(compiler, workdir, case, *options)
                 assert not errors and assembly.stat().st_size > 0, (case.name, options, errors)
                 actual, count = run_mars(jar, workdir, input_data)
                 assert actual == expected, (case.name, options, expected, actual)

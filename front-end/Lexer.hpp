@@ -9,7 +9,7 @@
 
 class Lexer {
 public:
-    explicit Lexer(const std::string& code, bool bitwiseAndOr = false);
+    explicit Lexer(const std::string& code);
 
     void startLexing();
 
@@ -21,7 +21,6 @@ private:
     std::size_t currentIndex;
     int lineNum;
     std::size_t length;
-    bool bitwiseAndOr;
 
     std::vector<Token> tokens;
     std::vector<compileError> errors;

@@ -36,12 +36,6 @@ enum class TokenType {
     MULT,
     DIV,
     MOD,
-    SHL,
-    SHR,
-    BITAND,
-    BITOR,
-    BITNOT,
-    XOR,
     ASSIGN,
     SEMICN,
     COMMA,
@@ -123,12 +117,6 @@ constexpr std::string_view tokenTypeToString(TokenType type) {
             return "DIV";
         case TokenType::MOD:
             return "MOD";
-        case TokenType::SHL: return "SHL";
-        case TokenType::SHR: return "SHR";
-        case TokenType::BITAND: return "BITAND";
-        case TokenType::BITOR: return "BITOR";
-        case TokenType::BITNOT: return "BITNOT";
-        case TokenType::XOR: return "XOR";
         case TokenType::ASSIGN:
             return "ASSIGN";
         case TokenType::SEMICN:

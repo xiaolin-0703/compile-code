@@ -323,7 +323,7 @@ class Parser {
 
         //常量表达式
         ExprPtr parseConstExp() {
-            ExprPtr result = parseBitOrExp(false);
+            ExprPtr result = parseAddExp();
             mark("ConstExp");
             return result;
         }
@@ -528,17 +528,14 @@ class Parser {
                    tokens[pos].getType() == TokenType::ASSIGN;
         }
 
-        bool isUnaryOp() const {
-            return check(TokenType::PLUS) || check(TokenType::MINU) ||
-                   check(TokenType::NOT) || check(TokenType::BITNOT);
-        }
-
         bool canStartExpression() const {
             return check(TokenType::IDENFR) ||
                    check(TokenType::LPARENT) ||
                    check(TokenType::INTCON) ||
                    check(TokenType::CHARCON) ||
-                   isUnaryOp();
+                   check(TokenType::PLUS) ||
+                   check(TokenType::MINU) ||
+                   check(TokenType::NOT);
         }
 
         StmtPtr parsePrintfStmt() {
@@ -708,12 +705,12 @@ class Parser {
 
     //逻辑与
         ExprPtr parseLAndExp() {
-            ExprPtr left = parseBitOrExp(true);
+            ExprPtr left = parseEqExp();
             while (check(TokenType::AND)) {
                 mark("LAndExp");
                 Token op = current();
                 next();
-                ExprPtr right = parseBitOrExp(true);
+                ExprPtr right = parseEqExp();
                 left = std::make_unique<BinaryExpr>(
                     std::move(left),
                     std::move(op),
@@ -723,45 +720,6 @@ class Parser {
             mark("LAndExp");
             return left;
         }
-        // 按位运算均为左结合。未出现该层运算符时保持原有 parser.txt 不变。
-        template <typename ParseTerm>
-        ExprPtr parseBitChain(TokenType kind, const char* name, bool inCondition, ParseTerm parseTerm) {
-            auto matches = [&] {
-                if (check(kind)) return true;
-                // 课程模式下，单个 &、| 已报 a。在条件里交给逻辑层恢复；
-                // 普通表达式没有逻辑层，须在此消费它们，避免解析停滞。
-                if (inCondition) return false;
-                return (kind == TokenType::BITAND && check(TokenType::AND) && current().getWord() == "&") ||
-                       (kind == TokenType::BITOR && check(TokenType::OR) && current().getWord() == "|");
-            };
-            ExprPtr left = parseTerm();
-            if (!matches()) return left;
-            do {
-                mark(name);
-                Token op = current();
-                next();
-                ExprPtr right = parseTerm();
-                left = std::make_unique<BinaryExpr>(std::move(left), std::move(op), std::move(right));
-            } while (matches());
-            mark(name);
-            return left;
-        }
-
-        ExprPtr parseBitOrExp(bool inCondition) {
-            return parseBitChain(TokenType::BITOR, "BitOrExp", inCondition, [&] { return parseXorExp(inCondition); });
-        }
-
-        ExprPtr parseXorExp(bool inCondition) {
-            return parseBitChain(TokenType::XOR, "XorExp", inCondition, [&] { return parseBitAndExp(inCondition); });
-        }
-
-        ExprPtr parseBitAndExp(bool inCondition) {
-            // 只有条件允许关系和相等运算，普通 Exp 和 ConstExp 跳过这两层。
-            return parseBitChain(TokenType::BITAND, "BitAndExp", inCondition, [&] {
-                return inCondition ? parseEqExp() : parseShiftExp();
-            });
-        }
-
         //相等表达式
         ExprPtr parseEqExp() {
             ExprPtr left = parseRelExp();
@@ -782,7 +740,7 @@ class Parser {
         }
         //关系表达式
         ExprPtr parseRelExp() {
-            ExprPtr left = parseShiftExp();
+            ExprPtr left = parseAddExp();
             while (check(TokenType::LSS) ||
                    check(TokenType::LEQ) ||
                    check(TokenType::GRE) ||
@@ -790,7 +748,7 @@ class Parser {
                 mark("RelExp");
                 Token op = current();
                 next();
-                ExprPtr right = parseShiftExp();
+                ExprPtr right = parseAddExp();
                 left = std::make_unique<BinaryExpr>(
                     std::move(left),
                     std::move(op),
@@ -811,21 +769,6 @@ class Parser {
                 return parseDecl();
             }
             return parseStmt();
-        }
-
-        // ShiftExp -> AddExp { ('<<' | '>>') AddExp }
-        ExprPtr parseShiftExp() {
-            ExprPtr left = parseAddExp();
-            if (!check(TokenType::SHL) && !check(TokenType::SHR)) return left;
-            while (check(TokenType::SHL) || check(TokenType::SHR)) {
-                mark("ShiftExp");
-                Token op = current();
-                next();
-                ExprPtr right = parseAddExp();
-                left = std::make_unique<BinaryExpr>(std::move(left), std::move(op), std::move(right));
-            }
-            mark("ShiftExp");
-            return left;
         }
 
         // 解析加法表达式
@@ -863,7 +806,7 @@ class Parser {
             // 这里需要根据具体的语法规则实现一元表达式的解析
             // 返回一个 ExprPtr 对象
             ExprPtr result;
-            if (isUnaryOp()) {
+            if (check(TokenType::PLUS) || check(TokenType::MINU) || check(TokenType::NOT)) {
                 Token op = current();
                 next();
                 mark("UnaryOp");
@@ -959,7 +902,7 @@ class Parser {
         }
 
         ExprPtr parseExp() {
-            ExprPtr result = parseBitOrExp(false);
+            ExprPtr result = parseAddExp();
             mark("Exp");
             return result;
         }

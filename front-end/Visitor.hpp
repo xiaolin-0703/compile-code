@@ -580,11 +580,7 @@ private:
                      return {ExprType::Error,line};
               }
 
-              // 只有移位量允许与左操作数的整数类型不同。
-              const bool shift = expr.op.getType() == TokenType::SHL || expr.op.getType() == TokenType::SHR;
-              if ((left.type != ExprType::Int && left.type != ExprType::Char) ||
-                  (right.type != ExprType::Int && right.type != ExprType::Char) ||
-                  (!shift && left.type != right.type)) {
+              if (left.type != ExprType::Int && left.type != ExprType::Char || (left.type != right.type) ) {
                      errors.emplace_back(line, 'e');
                      return {ExprType::Error,line};
               }
@@ -594,11 +590,6 @@ private:
                      case TokenType::MULT:
                      case TokenType::DIV:
                      case TokenType::MOD:
-                     case TokenType::SHL:
-                     case TokenType::SHR:
-                     case TokenType::BITAND:
-                     case TokenType::BITOR:
-                     case TokenType::XOR:
                             return {left.type, line};
                      case TokenType::LSS:
                      case TokenType::LEQ:
@@ -628,7 +619,6 @@ private:
               switch (expr.op.getType()) {
                      case TokenType::PLUS:
                      case TokenType::MINU:
-                     case TokenType::BITNOT:
                             return {operand.type, line};
                      case TokenType::NOT:
                             return {ExprType::Int, line};
