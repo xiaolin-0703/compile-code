@@ -160,7 +160,7 @@ ConstantInt 保存整数位模式：getBits 取得无符号位模式，getSigned
 - `MipsLowering` 生成机器指令后，`MipsOptimizer` 折叠常量加减乘，选择立即数或移位指令，合并相邻的复制、比较和分支，去除跳往下一标签的无条件跳转。
 - `LocalRegisterAllocator` 把直线代码段内的临时值分配到 `$t3–$t8`。跨标签、跳转、函数调用或系统调用的值以及寄存器不足时的值仍放在栈上。
 
-直接运行 `.\Compiler.exe` 默认开启后端优化。用 `.\Compiler.exe --no-opt` 可重新生成原始汇编，便于对照排错。两种模式都执行 IR 校验，输出相同的 `llvm_ir.txt`。如果扩展到全新的机器指令，需要检查它的操作数表示、控制流和寄存器占用是否符合上述约定。
+在 `Compile.cpp` 的 `main` 开头，`bool optimize = true;` 默认开启上述两项后端优化。改为 `false` 并重新编译即可关闭。也可以用 `.\Compiler.exe --no-opt` 仅关闭本次运行的优化。两种模式都执行 IR 校验，输出相同的 `llvm_ir.txt`。如果扩展到全新的机器指令，需要检查它的操作数表示、控制流和寄存器占用是否符合上述约定。
 
 在 `code` 目录下用 PowerShell 编译和运行。
 
@@ -170,7 +170,7 @@ g++ -std=c++17 -O2 -I. -Ifront-end Compile.cpp front-end/Lexer.cpp -o Compiler.e
 java -jar ../mars-2026-BUAA.jar --no-copyright --messages-to-stderr mips.txt
 ```
 
-MIPS 回归测试在独立的临时目录中分别执行两种模式的汇编，核对标准输出并打印动态指令数。
+运行 MIPS 回归测试前，请用 `optimize = true` 编译。脚本在独立的临时目录中分别执行两种模式的汇编，核对标准输出并打印动态指令数。
 
 ```powershell
 python test-case/mips/run-mips-tests.py --compiler .\Compiler.exe --mars ../mars-2026-BUAA.jar

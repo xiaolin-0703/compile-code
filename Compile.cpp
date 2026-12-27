@@ -17,8 +17,10 @@
 #include "back-end/output/MipsPrinter.hpp"
 
 int main(int argc, char* argv[]) try {
-    const bool optimizeMips = argc == 1;
-    if (!optimizeMips && (argc != 2 || std::string_view(argv[1]) != "--no-opt")) {
+    bool optimize = true;  // 改为 false 可关闭 MIPS 窥孔优化和局部寄存器分配。
+    if (argc == 2 && std::string_view(argv[1]) == "--no-opt") {
+        optimize = false;
+    } else if (argc != 1) {
         std::cerr << "用法：Compiler [--no-opt]\n";
         return 1;
     }
@@ -107,7 +109,7 @@ int main(int argc, char* argv[]) try {
         ir::Module& module = generator.generate(ast);
         ir::IRVerifier().verify(module);
         mips::Program program = mips::MipsLowering(module).lower();
-        if (optimizeMips) mips::optimize(program);
+        if (optimize) mips::optimize(program);
 
         std::ostringstream irText;
         ir::IRPrinter().print(module, irText);
