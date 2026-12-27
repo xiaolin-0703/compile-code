@@ -513,7 +513,9 @@ class Parser {
                         ++bracketDepth;
                     } else if (type == TokenType::RBRACK) {
                         --bracketDepth;
-                    } else if (type == TokenType::ASSIGN && bracketDepth == 1) {
+                    } else if (type == TokenType::SEMICN) {
+                        return false;
+                    }else if (type == TokenType::ASSIGN && bracketDepth == 1) {
                         // a[exp = ...：把它识别为缺少 ']' 的赋值语句，
                         // parseLVal() 会记录 k，并在 '=' 处继续解析。
                         return true;
