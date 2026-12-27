@@ -16,7 +16,7 @@ const std::unordered_map<std::string, TokenType> lexemeToTokenType = {
     {"break", TokenType::BREAKTK},
     {"else", TokenType::ELSETK},
     {"if", TokenType::IFTK},
-    {"integer", TokenType::INTTK},
+    {"int", TokenType::INTTK},
     {"main", TokenType::MAINTK},
     {"while", TokenType::WHILETK},
     {"char", TokenType::CHARTK},
